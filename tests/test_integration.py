@@ -19,7 +19,7 @@ from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -291,18 +291,21 @@ async def test_websocket_plan_subscription(
     hass_pl: HomeAssistant, hass_ws_client, hass_read_only_access_token: str,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """The panel's list of upcoming lunches: from today on, also for non-admins,
-    sent again after a draw."""
+    """The panel's list of lunches: from the start of this week on, also for
+    non-admins, sent again after a draw."""
     hass = hass_pl
     # Set up first: the client starts the HTTP server, after which the panel
     # can no longer register its files. Then log in before moving the clock,
     # while the access token is valid.
-    entry = make_entry(lunch_time="12:30:00", lunch_duration=45)
+    entry = make_entry()
     await setup_entry(hass, entry)
     client = await hass_ws_client(hass, hass_read_only_access_token)
     freezer.move_to(local(WEDNESDAY_NOON))
     await fill_database(hass, entry)
     planner = entry.runtime_data
+    planner.plan["2026-11-06"] = {"date": "2026-11-06", "parts": [  # last week
+        {"category": "soup", "uid": "x", "name": "Grzybowa", "ingredients": ["Grzybowa"]}
+    ]}
     planner.plan["2026-11-10"] = {"date": "2026-11-10", "parts": [
         {"category": "soup", "uid": "x", "name": "Grzybowa", "ingredients": ["Grzybowa"]}
     ]}
@@ -312,17 +315,25 @@ async def test_websocket_plan_subscription(
 
     await client.send_json_auto_id({"type": "lunch_planner/plan/subscribe", "entry_id": entry.entry_id})
     assert (await client.receive_json())["success"]
-    lunches = (await client.receive_json())["event"]["lunches"]
-    assert lunches == [{
-        "date": "2026-11-11",
-        "start": "2026-11-11T12:30:00+01:00",
-        "end": "2026-11-11T13:15:00+01:00",
-        "meal": "Spaghetti",
-    }]
+    event = (await client.receive_json())["event"]
+    assert event == {
+        "week_start": 0,
+        "lunches": [
+            {"date": "2026-11-10", "meal": "Zupa grzybowa", "skipped": False},
+            {"date": "2026-11-11", "meal": "Spaghetti", "skipped": False},
+        ],
+    }
 
     await hass.services.async_call(DOMAIN, "redraw", {}, blocking=True)
     lunches = (await client.receive_json())["event"]["lunches"]
-    assert [lunch["date"] for lunch in lunches] == ["2026-11-11", "2026-11-12", "2026-11-13"]
+    assert [lunch["date"] for lunch in lunches] == [
+        "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"
+    ]
+
+    # A skipped lunch stays in the list, marked.
+    planner.skip(date(2026, 11, 10))
+    lunches = (await client.receive_json())["event"]["lunches"]
+    assert lunches[0] == {"date": "2026-11-10", "meal": "Zupa grzybowa", "skipped": True}
 
     await client.send_json_auto_id({"type": "lunch_planner/plan/subscribe", "entry_id": "nope"})
     assert not (await client.receive_json())["success"]
@@ -406,6 +417,104 @@ async def test_swap_sides(
     assert not (await swap("2026-11-12", uid("starch", "Frytki")))["success"]
     assert [p["name"] for p in planner.plan["2026-11-12"]["parts"]][1] == "Pieczone ziemniaki"
     assert (await swap("2026-11-13", uid("starch", "Pieczone ziemniaki")))["success"]
+
+
+async def test_skip_and_restore(
+    hass_pl: HomeAssistant, hass_ws_client, hass_read_only_user,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A skipped lunch leaves the plan and its day stays empty until it is put back."""
+    hass = hass_pl
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    client = await hass_ws_client(hass)  # an admin; logged in before the clock moves
+    freezer.move_to(local(WEDNESDAY_NOON))
+    await fill_database(hass, entry)
+    planner = entry.runtime_data
+    await planner.async_redraw()
+    assert sorted(planner.plan) == ["2026-11-12", "2026-11-13"]
+    thursday = planner.plan["2026-11-12"]
+    tomorrow = entity(hass, entry, "sensor", "tomorrow")
+    events = capture_plan_events(hass)
+
+    # Only admins skip; an automation (no user) may.
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN, "skip_lunch", {"date": "2026-11-12"}, blocking=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    await hass.services.async_call(DOMAIN, "skip_lunch", {"date": "2026-11-12"}, blocking=True)
+    await hass.async_block_till_done()
+    assert "2026-11-12" not in planner.plan
+    assert planner.skipped == {"2026-11-12": thursday}
+    assert hass.states.get(tomorrow).state == "unknown"
+    assert events[-1].data["reason"] == "skip"
+    assert events[-1].data["drawn"] == ["2026-11-12"]
+    assert events[-1].data["list_dates"] == ["2026-11-11"]  # Thursday is bought today
+
+    # The day gets no other lunch: not at midnight, not when drawing again.
+    planner._draw_missing()
+    await planner.async_redraw()
+    assert "2026-11-12" not in planner.plan
+    with pytest.raises(HomeAssistantError):
+        await planner.async_redraw(date(2026, 11, 12))
+    # Nothing to skip, nothing to put back.
+    for service, day in (("skip_lunch", "2026-11-12"), ("restore_lunch", "2026-11-13")):
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(DOMAIN, service, {"date": day}, blocking=True)
+
+    # It survives a restart.
+    await planner.async_flush()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    planner = entry.runtime_data
+    assert planner.skipped == {"2026-11-12": thursday}
+
+    # In the panel, put back.
+    await client.send_json_auto_id(
+        {"type": "lunch_planner/plan/skip", "entry_id": entry.entry_id, "date": "2026-11-12",
+         "skipped": False}
+    )
+    assert (await client.receive_json())["success"]
+    assert planner.plan["2026-11-12"] == thursday and planner.skipped == {}
+    assert events[-1].data["reason"] == "restore"
+
+    # A lunch that is over can be skipped too; a bad date cannot.
+    planner.plan["2026-11-10"] = thursday | {"date": "2026-11-10"}
+    for day, success in (("2026-11-10", True), ("someday", False)):
+        await client.send_json_auto_id(
+            {"type": "lunch_planner/plan/skip", "entry_id": entry.entry_id, "date": day,
+             "skipped": True}
+        )
+        assert (await client.receive_json())["success"] is success, day
+    assert "2026-11-10" in planner.skipped
+
+
+async def test_skipped_meals_are_not_avoided(
+    hass_pl: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Later draws don't avoid the meal of a lunch that did not happen."""
+    hass = hass_pl
+    freezer.move_to(local(WEDNESDAY_NOON))
+    entry = make_entry(meal_mode="main_only")
+    await setup_entry(hass, entry)
+    await add_items(hass, entry, "dish", "Spaghetti", "Pierogi")
+    planner = entry.runtime_data
+    spaghetti = planner.find_by_name("dish", "Spaghetti")
+    planner.plan = {"2026-11-11": {"date": "2026-11-11", "parts": [
+        {"category": "dish", "uid": spaghetti["uid"], "name": "Spaghetti", "ingredients": ["Spaghetti"]}
+    ]}}
+
+    async def thursday() -> set[str]:
+        names = set()
+        for _ in range(30):
+            await planner.async_redraw(date(2026, 11, 12))
+            names.add(planner.plan["2026-11-12"]["parts"][0]["name"])
+        return names
+
+    assert await thursday() == {"Pierogi"}  # never two days in a row
+    planner.skip(date(2026, 11, 11))
+    assert await thursday() == {"Pierogi", "Spaghetti"}
 
 
 async def test_websocket_meal_editing(hass_pl: HomeAssistant, hass_ws_client) -> None:
@@ -516,6 +625,7 @@ async def test_only_admins_change_the_database_and_draw(
         {"type": "lunch_planner/meals/save", "category": "soup", "name": "Ogórkowa"},
         {"type": "lunch_planner/meals/delete", "uid": uid},
         {"type": "lunch_planner/plan/swap", "date": "2030-01-01", "starch": uid},
+        {"type": "lunch_planner/plan/skip", "date": "2030-01-01", "skipped": True},
     ):
         await client.send_json_auto_id({**message, "entry_id": entry.entry_id})
         response = await client.receive_json()
@@ -705,6 +815,7 @@ async def test_shopping_day_lock_and_to_buy_sensor(
     state = hass.states.get(to_buy)
     assert state.attributes["shopping_date"] == "2026-11-14"
     assert state.attributes["meal_dates"] == ["2026-11-16"]
+    assert state.attributes["meal_labels"] == ["pon 16.11"]
     expected = monday["parts"][0]["ingredients"]
     assert state.attributes["shopping_items"] == expected
     assert state.state == ", ".join(expected)

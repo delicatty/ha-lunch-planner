@@ -144,9 +144,14 @@
     "panel": {
       "options": {
         "plan": "Plan",
-        "upcoming": "Upcoming lunches",
+        "this_week": "This week",
+        "next_week": "Next week",
+        "week_of": "Week of {date}",
         "no_lunches": "No lunches planned yet.",
         "swap": "Swap sides",
+        "skip": "Skip",
+        "restore": "Put back",
+        "skipped": "skipped",
         "no_salad": "No salad or vegetables",
         "database": "Meal database",
         "single": "Single dishes",
@@ -281,6 +286,32 @@
         },
         "name": {
           "name": "Name"
+        }
+      }
+    },
+    "skip_lunch": {
+      "name": "Skip a lunch",
+      "description": "Takes a lunch off the plan, also one that is over: later draws don't avoid what was not eaten, and the day gets no other lunch until it is put back.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Planner",
+          "description": "Needed only with more than one planner."
+        },
+        "date": {
+          "name": "Date"
+        }
+      }
+    },
+    "restore_lunch": {
+      "name": "Put a skipped lunch back",
+      "description": "Puts a skipped lunch back on the plan.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Planner",
+          "description": "Needed only with more than one planner."
+        },
+        "date": {
+          "name": "Date"
         }
       }
     }

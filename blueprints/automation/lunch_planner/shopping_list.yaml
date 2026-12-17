@@ -9,7 +9,9 @@ blueprint:
     Optionally, when a person is at work at the set time, the list is sent as
     they leave work, so they can shop on the way home. When a lunch on the
     list changes after it was sent (sides swapped or drawn again before
-    18:00), the list is sent again.
+    18:00, a lunch skipped or put back), the list is sent again. The
+    notification has a "Skip" button for each lunch on it (up to three):
+    the lunch is taken off the plan and the list is sent again without it.
   domain: automation
   author: delicatty
   source_url: https://github.com/delicatty/ha-lunch-planner/blob/main/blueprints/automation/lunch_planner/shopping_list.yaml
@@ -69,6 +71,21 @@ blueprint:
           default: "To buy tomorrow morning:"
           selector:
             text:
+        skip_buttons:
+          name: '"Skip" buttons'
+          description: >-
+            A button for each lunch on the list (up to three) that skips it:
+            the lunch is taken off the plan, so later draws don't avoid what
+            was not eaten.
+          default: true
+          selector:
+            boolean:
+        skip_title:
+          name: '"Skip" button text'
+          description: The day of the lunch follows it, e.g. "Skip Fri 13.11".
+          default: Skip
+          selector:
+            text:
     leaving_work:
       name: Leaving work
       icon: mdi:briefcase-outline
@@ -123,6 +140,15 @@ variables:
   title: !input title
   to_buy_text: !input to_buy_text
   morning_text: !input morning_text
+  skip_buttons: !input skip_buttons
+  skip_title: !input skip_title
+  skip_prefix: "LUNCH_PLANNER_SKIP_{{ sensor }}_"
+  skip_date: >-
+    {% set action = trigger.event.data.action | default('') if trigger.id == 'skip' else '' %}
+    {{ action[skip_prefix | length:] if action.startswith(skip_prefix) else '' }}
+  sent_today: >-
+    {{ this.attributes.last_triggered is not none
+       and as_local(this.attributes.last_triggered).date() == now().date() }}
   use_work: "{{ person != '' and work_zone != '' }}"
   at_work: "{{ use_work and person in (state_attr(work_zone, 'persons') or []) }}"
   items: "{{ state_attr(sensor, 'shopping_items') or [] }}"
@@ -146,22 +172,23 @@ triggers:
     trigger: event
     id: changed
     event_type: lunch_planner_plan_updated
+  - alias: A "Skip" button in the notification was pressed
+    trigger: event
+    id: skip
+    event_type: mobile_app_notification_action
 
 conditions:
-  - alias: The shopping list goes out today
+  - alias: The shopping list goes out today and has something on it
+    # After a change or a skip the list may be empty: the notification goes away then.
     condition: template
     value_template: >-
-      {{ (state_attr(sensor, 'list_date') or state_attr(sensor, 'shopping_date'))
-         == now().date().isoformat() }}
-  - alias: There is something to buy
-    condition: template
-    value_template: "{{ items | count > 0 }}"
+      {{ trigger.id in ['changed', 'skip']
+         or ((state_attr(sensor, 'list_date') or state_attr(sensor, 'shopping_date'))
+             == now().date().isoformat() and items | count > 0) }}
   - alias: Not sent yet today (sent already, after a change)
     condition: template
     value_template: >-
-      {% set sent = this.attributes.last_triggered is not none
-         and as_local(this.attributes.last_triggered).date() == now().date() %}
-      {{ sent if trigger.id == 'changed' else not sent }}
+      {{ trigger.id == 'skip' or (sent_today if trigger.id == 'changed' else not sent_today) }}
   - alias: The right moment
     condition: template
     value_template: >-
@@ -170,52 +197,102 @@ conditions:
       {% elif trigger.id == 'left_work' %}
         {{ today_at(earliest_time) <= now() < today_at(latest_time) }}
       {% elif trigger.id == 'changed' %}
+        {# A changed lunch whose list goes out today: on it before or after the change. #}
         {% set entry = config_entry_id(sensor) %}
+        {% set today = now().date().isoformat() %}
+        {% set list_today = (state_attr(sensor, 'list_date') or state_attr(sensor, 'shopping_date')) == today %}
         {{ (entry is none or entry == trigger.event.data.entry_id)
-           and trigger.event.data.drawn | select('in', state_attr(sensor, 'meal_dates') or [])
-               | list | count > 0 }}
+           and (today in (trigger.event.data.list_dates | default([]))
+                or (list_today
+                    and trigger.event.data.drawn | select('in', state_attr(sensor, 'meal_dates') or [])
+                        | list | count > 0)) }}
+      {% elif trigger.id == 'skip' %}
+        {{ skip_date != '' }}
       {% else %}
         {{ use_work }}
       {% endif %}
 
 actions:
-  - alias: Notify the phone
-    device_id: !input notify_device
-    domain: mobile_app
-    type: notify
-    title: "{{ title }}"
-    message: |-
-      {{ summary }}
+  - if:
+      - condition: trigger
+        id: skip
+    then:
+      - alias: Skip the lunch
+        action: lunch_planner.skip_lunch
+        continue_on_error: true
+        data:
+          config_entry_id: "{{ config_entry_id(sensor) }}"
+          date: "{{ skip_date }}"
+  - alias: The list as it is now (after a skip or a change)
+    variables:
+      items: "{{ state_attr(sensor, 'shopping_items') or [] }}"
+      summary: "{{ state_attr(sensor, 'summary') or '' }}"
+      heading: "{{ morning_text if state_attr(sensor, 'shopping_morning') else to_buy_text }}"
+      list_today: >-
+        {{ (state_attr(sensor, 'list_date') or state_attr(sensor, 'shopping_date'))
+           == now().date().isoformat() }}
+      buttons: >-
+        {% set dates = state_attr(sensor, 'meal_dates') or [] %}
+        {% set labels = state_attr(sensor, 'meal_labels') or dates %}
+        {% set ns = namespace(buttons=[]) %}
+        {% if skip_buttons %}
+          {% for day in dates[:3] %}
+            {% set ns.buttons = ns.buttons + [{'action': skip_prefix ~ day,
+                                               'title': skip_title ~ ' ' ~ labels[loop.index0]}] %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.buttons }}
+  - if:
+      - alias: Something left to buy today
+        condition: template
+        value_template: "{{ list_today and items | count > 0 }}"
+    then:
+      - alias: Notify the phone
+        device_id: !input notify_device
+        domain: mobile_app
+        type: notify
+        title: "{{ title }}"
+        message: |-
+          {{ summary }}
 
-      {{ heading }}
-      {% for item in items %}• {{ item }}{{ '\n' if not loop.last }}{% endfor %}
-    data:
-      tag: lunch_planner_shopping
-  - alias: Add to the to-do lists
-    repeat:
-      for_each: "{{ lists }}"
-      sequence:
-        - variables:
-            todo_list: "{{ repeat.item }}"
-        - action: todo.get_items
-          target:
-            entity_id: "{{ todo_list }}"
-          data:
-            status: needs_action
-          response_variable: existing
-        - variables:
-            missing: >-
-              {% set have = existing[todo_list]['items'] | map(attribute='summary') | map('lower') | list %}
-              {% set ns = namespace(add=[]) %}
-              {% for item in items if item | lower not in have %}
-              {% set ns.add = ns.add + [item] %}
-              {% endfor %}
-              {{ ns.add }}
-        - repeat:
-            for_each: "{{ missing }}"
-            sequence:
-              - action: todo.add_item
-                target:
-                  entity_id: "{{ todo_list }}"
-                data:
-                  item: "{{ repeat.item }}"
+          {{ heading }}
+          {% for item in items %}• {{ item }}{{ '\n' if not loop.last }}{% endfor %}
+        data:
+          tag: lunch_planner_shopping
+          actions: "{{ buttons }}"
+      - alias: Add to the to-do lists
+        repeat:
+          for_each: "{{ lists }}"
+          sequence:
+            - variables:
+                todo_list: "{{ repeat.item }}"
+            - action: todo.get_items
+              target:
+                entity_id: "{{ todo_list }}"
+              data:
+                status: needs_action
+              response_variable: existing
+            - variables:
+                missing: >-
+                  {% set have = existing[todo_list]['items'] | map(attribute='summary') | map('lower') | list %}
+                  {% set ns = namespace(add=[]) %}
+                  {% for item in items if item | lower not in have %}
+                  {% set ns.add = ns.add + [item] %}
+                  {% endfor %}
+                  {{ ns.add }}
+            - repeat:
+                for_each: "{{ missing }}"
+                sequence:
+                  - action: todo.add_item
+                    target:
+                      entity_id: "{{ todo_list }}"
+                    data:
+                      item: "{{ repeat.item }}"
+    else:
+      - alias: Nothing left to buy today, remove the notification
+        device_id: !input notify_device
+        domain: mobile_app
+        type: notify
+        message: clear_notification
+        data:
+          tag: lunch_planner_shopping

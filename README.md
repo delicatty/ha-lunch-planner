@@ -17,8 +17,9 @@ adding to a shopping list are done by automations; two ready
 ## Features
 
 - A **Lunch planner panel** in the sidebar, ready right after installation,
-  has two tabs: **Plan** (the lunches of the next 7 days, from the next one not
-  over yet; today's and tomorrow's lunch, what to buy next) and **Meal database** (the meal editor). **Draw upcoming lunches again** sits in an *Actions* section under the plan
+  has two tabs: **Plan** (the lunches of this week, past days greyed out, and
+  of the next week once it is drawn; today's and tomorrow's lunch, what to buy
+  next) and **Meal database** (the meal editor). **Draw upcoming lunches again** sits in an *Actions* section under the plan
   tiles and asks for confirmation. In the meal editor Ctrl+Enter saves.
 - Only Home Assistant admins change the meal database and draw lunches again
   (in the panel, with the button or with the actions). Other users see the
@@ -59,6 +60,13 @@ adding to a shopping list are done by automations; two ready
   sides** in the panel: the starch and the salad or vegetables). From 18:00
   it is fixed. A change after the list went out sends the list again (with
   the shopping list blueprint). The weekly draw must come before 18:00.
+- A lunch can be **skipped** (in the panel, with the button in the shopping
+  list notification, or with an action), also once it is over: it did not or
+  will not happen. It leaves the plan, the shopping list and the calendar, the
+  day gets no other lunch, and later draws don't avoid its meals or count its
+  soup. A skipped lunch stays in the panel, crossed out, and can be put back.
+  Skipping a lunch that was already bought is allowed, but its shopping stays
+  on the to-do lists.
 
 ## Installation
 
@@ -101,7 +109,7 @@ the weekly draw (e.g. on Friday evening) leaves the next week to it.
 | Shopping list | On a shopping day (or the evening before shopping in the morning), at a set time or as you leave work, sends what to buy to a phone and adds it to to-do lists | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdelicatty%2Fha-lunch-planner%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flunch_planner%2Fshopping_list.yaml) |
 | Weekly plan | Sends the plan after the weekly draw, with a **Draw again** button | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdelicatty%2Fha-lunch-planner%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flunch_planner%2Fweekly_plan.yaml) |
 
-Their texts (title, "To buy:", "To buy tomorrow morning:", button) are inputs,
+Their texts (title, "To buy:", "To buy tomorrow morning:", buttons) are inputs,
 so write them in your language.
 
 The shopping list goes out once a day, at the set time (17:00 by default).
@@ -115,6 +123,11 @@ the way home instead:
 - If you are still at work at the latest time (20:00 by default), it goes out
   anyway.
 
+The shopping list notification has a **Skip** button for each lunch on it (up
+to three, e.g. "Skip Fri 13.11"; can be switched off). It skips that lunch and
+sends the list again without it, or removes the notification when nothing is
+left to buy today.
+
 ## Entities
 
 All entities belong to one device per planner, named after the planner
@@ -126,7 +139,7 @@ All entities belong to one device per planner, named after the planner
 | Lunch plan (calendar) | The drawn plan, one event per lunch, at the lunch time |
 | Today's lunch, Tomorrow's lunch (sensors) | The lunch; parts and things to buy in attributes |
 | Next shopping (sensor) | Date of the next shopping day (today or later) |
-| To buy (sensor) | What to buy on that day, as text (cut at 255 characters); attributes `shopping_date`, `shopping_morning` (bought in the morning of the lunch day), `list_date` (when the list goes out), `shopping_items` (the whole list), `meals`, `summary` (one line per lunch) |
+| To buy (sensor) | What to buy on that day, as text (cut at 255 characters); attributes `shopping_date`, `shopping_morning` (bought in the morning of the lunch day), `list_date` (when the list goes out), `shopping_items` (the whole list), `meal_dates`, `meal_labels` (short day names), `meals`, `summary` (one line per lunch) |
 | Draw upcoming lunches again (button) | Draws again all upcoming lunches whose shopping list is not out yet |
 
 Entity IDs are made by Home Assistant, not by the integration, from the
@@ -143,14 +156,19 @@ them by their unique IDs.
 - `lunch_planner.add_meal` – add a meal (`category`, `name`, `ingredients`,
   `season_from`/`season_to`, `active`), or change the one with that name.
 - `lunch_planner.remove_meal` – remove a meal by `category` and `name`.
-- Event `lunch_planner_plan_updated` after every draw, with `entry_id`,
-  `reason` (`weekly`, `redraw`, `missing`, `first`, `swap`), `drawn` (dates; empty
-  for a weekly draw of a week drawn earlier),
+- `lunch_planner.skip_lunch` – skip the lunch on `date`;
+  `lunch_planner.restore_lunch` puts it back.
+- Event `lunch_planner_plan_updated` after every change of the plan, with
+  `entry_id`, `reason` (`weekly`, `redraw`, `missing`, `first`, `swap`, `skip`,
+  `restore`), `drawn` (the changed dates; empty for a weekly draw of a week
+  drawn earlier), `list_dates` (when their shopping lists go out),
   `meals` (every planned day from tomorrow to the end of that week: `date`,
   `label`, `meal`, `shopping_items`) and `summary` (one line per lunch).
 
 ## Upgrading
 
+- From 0.9: import the shopping list blueprint again (with overwrite) for the
+  **Skip** buttons in the notification.
 - From 0.5: the list of lunch days becomes the list of work days, with lunches
   on work days, so nothing changes. Import the shopping list blueprint again
   (with overwrite) for the morning shopping list.
@@ -188,8 +206,8 @@ części: **składnika głównego** (kotlet), **dodatku skrobiowego** (ziemniaki
 i **surówki lub warzyw**.
 
 - Po instalacji w pasku bocznym pojawia się panel z dwiema zakładkami:
-  **Plan** (obiady na najbliższe 7 dni, od najbliższego, który jeszcze się nie
-  skończył; obiad na dziś i jutro, co kupić) i **Baza posiłków**
+  **Plan** (obiady z tego tygodnia, minione wyszarzone, i z następnego, gdy
+  jest już wylosowany; obiad na dziś i jutro, co kupić) i **Baza posiłków**
   (edytor bazy). Przycisk „Losuj ponownie nadchodzące
   obiady” jest w sekcji „Akcje” pod kafelkami planu i pyta o potwierdzenie. W oknie
   edycji pozycji Ctrl+Enter zapisuje.
@@ -236,6 +254,12 @@ i **surówki lub warzyw**.
   w panelu: dodatek skrobiowy oraz surówkę lub warzywa). Od 18:00 obiad jest
   ustalony. Zmiana po wysłaniu listy wysyła ją ponownie (blueprint „Shopping
   list”). Losowanie tygodniowe musi być przed 18:00.
+- Obiad można **pominąć** (w panelu, przyciskiem w powiadomieniu z listą
+  zakupów albo akcją), także po fakcie, gdy się nie odbył. Znika z planu,
+  listy zakupów i kalendarza, ten dzień nie dostaje innego obiadu, a kolejne
+  losowania nie unikają jego dań i nie liczą jego zupy. Pominięty obiad
+  zostaje w panelu przekreślony i można go przywrócić. Pominąć można też obiad,
+  na który już zrobiono zakupy, ale to, co trafiło na listy to-do, tam zostaje.
 - Przy pierwszym uruchomieniu i gdy Home Assistant był wyłączony w czasie
   losowania, reszta tygodnia (albo następny tydzień) losuje się od razu.
   Uruchomienie przed losowaniem tygodniowym (np. w piątek wieczorem) zostawia
@@ -249,7 +273,9 @@ i **surówki lub warzyw**.
   po najwcześniejszej godzinie (domyślnie 15:00) wysyła ją od razu, także
   przed ustawioną godziną, a wcześniejsze (np. na obiad) nie. Jeśli o
   najpóźniejszej godzinie (domyślnie 20:00) wciąż jesteś w pracy, lista i tak
-  przychodzi.
+  przychodzi. Powiadomienie ma przycisk **Skip** (wpisz „Pomiń”) dla każdego
+  obiadu z listy, najwyżej trzy: pomija ten obiad i wysyła listę ponownie bez
+  niego albo usuwa powiadomienie, gdy na dziś nie ma już nic do kupienia.
 - Identyfikatory encji tworzy Home Assistant z nazwy planera i nazwy encji
   w języku serwera, np. `sensor.obiady_do_kupienia`. Wszystkie encje znajdziesz
   przy urządzeniu planera w **Ustawienia → Urządzenia i usługi → Urządzenia**.

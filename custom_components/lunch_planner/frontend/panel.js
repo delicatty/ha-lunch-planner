@@ -7,7 +7,7 @@
  * Only admins edit the meal database and draw again (the integration checks
  * it too); other users see the plan and the database read-only.
  *
- * The plan part is a list of the upcoming lunches and Home Assistant's own
+ * The plan part is a list of the lunches of this week on and Home Assistant's own
  * tile cards. The list and the meal database editor are built from plain HTML
  * styled with Home Assistant's theme variables, and talk to the integration
  * over the lunch_planner/plan/subscribe and lunch_planner/meals/* WebSocket
@@ -18,7 +18,12 @@
 // hass.loadBackendTranslation. Property name -> translation key.
 const TEXT_KEYS = {
   plan: "plan",
-  upcoming: "upcoming",
+  thisWeek: "this_week",
+  nextWeek: "next_week",
+  weekOf: "week_of",
+  skip: "skip",
+  restore: "restore",
+  skipped: "skipped",
   noLunches: "no_lunches",
   swap: "swap",
   noSalad: "no_salad",
@@ -54,8 +59,6 @@ const TABS = [
   ["database", "/meals"],
 ];
 const CATEGORIES = ["soup", "dish", "protein", "starch", "salad"];
-// The list of upcoming lunches looks this far ahead.
-const UPCOMING_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const GROUPS = [
@@ -145,7 +148,11 @@ const STYLE = `
   }
   .lunch { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-top: 1px solid var(--divider-color, #e0e0e0); }
   .lunch-day { flex: 0 0 7em; }
-  .small-button { padding: 2px 8px; margin: 2px 0 0 -8px; font-size: 13px; }
+  .small-button { padding: 2px 8px; margin-top: 2px; font-size: 13px; }
+  .lunch-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -8px; }
+  .lunch.past .lunch-day, .lunch.past .meal-name { opacity: 0.6; }
+  .lunch.skipped .meal-name { text-decoration: line-through; opacity: 0.6; }
+  .card + .card { margin-top: 16px; }
   .empty { padding: 12px 16px 16px; color: var(--secondary-text-color); font-size: 14px; border-top: 1px solid var(--divider-color, #e0e0e0); }
   /* A switch like Home Assistant's own, built from a checkbox. */
   input.toggle {
@@ -249,8 +256,8 @@ class LunchPlannerPanel extends HTMLElement {
     this._building = false;
     this._meals = {}; // entry_id -> {category: [meal]}
     this._mealBoxes = {}; // entry_id -> element holding the meal lists
-    this._lunches = {}; // entry_id -> [{date, start, end, meal}] from today on
-    this._lunchBoxes = {}; // entry_id -> element holding the upcoming lunches
+    this._lunches = {}; // entry_id -> {lunches: [{date, meal, skipped, swap}], week_start}
+    this._lunchBoxes = {}; // entry_id -> element holding the lunches of this week on
     this._timer = null;
     this._unsubs = [];
     this._tab = "plan";
@@ -378,14 +385,14 @@ class LunchPlannerPanel extends HTMLElement {
 
   async _subscribe() {
     this._unsubscribe();
-    // A lunch leaves the list once it is over.
+    // "Today" and "tomorrow" move at midnight.
     this._timer = setInterval(() => {
       for (const entryId of Object.keys(this._lunchBoxes)) this._renderLunches(entryId);
     }, 60 * 1000);
     for (const planner of this._config.planners || []) {
       const unsubPlan = await this._hass.connection.subscribeMessage(
         (message) => {
-          this._lunches[planner.entry_id] = message.lunches;
+          this._lunches[planner.entry_id] = message;
           this._renderLunches(planner.entry_id);
         },
         { type: "lunch_planner/plan/subscribe", entry_id: planner.entry_id },
@@ -469,7 +476,7 @@ class LunchPlannerPanel extends HTMLElement {
         mealsPage.appendChild(el("h1", {}, planner.title));
       }
 
-      // The upcoming lunches, and next to them (under them on a phone) the plan tiles
+      // The lunches of this week on, and next to them (under them on a phone) the plan tiles
       // with the actions right under them.
       const stack = el("div", { class: "stack" });
       const side = el("div", { class: "side" }, stack);
@@ -529,53 +536,83 @@ class LunchPlannerPanel extends HTMLElement {
     if (!box) return;
     const texts = this._texts();
     const lang = this._hass.language || "en";
-    const now = Date.now();
-    const lunches = (this._lunches[entryId] || []).filter(
-      (lunch) => Date.parse(lunch.end) > now && Date.parse(lunch.start) < now + UPCOMING_MS,
-    );
+    const data = this._lunches[entryId] || { lunches: [], week_start: 0 };
     // Dates are plain days: format them at noon UTC, so no time zone moves them.
     const day = (iso) => new Date(`${iso}T12:00:00Z`);
     const weekday = new Intl.DateTimeFormat(lang, { weekday: "long", timeZone: "UTC" });
     const dateText = new Intl.DateTimeFormat(lang, { day: "numeric", month: "long", timeZone: "UTC" });
     const relative = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
     const today = day(this._today());
+    // Monday is 0, as in the integration's week_start.
+    const weekStart = (d) => new Date(d - (((d.getUTCDay() + 6 - data.week_start) % 7) + 7) % 7 * DAY_MS);
+    const thisWeek = weekStart(today);
 
-    const card = el("div", { class: "card" }, el("div", { class: "card-header" }, el("span", {}, texts.upcoming)));
-    for (const lunch of lunches) {
-      const offset = Math.round((day(lunch.date) - today) / DAY_MS);
-      card.appendChild(
+    // One card per week, this week always first.
+    const weeks = new Map([[0, []]]);
+    for (const lunch of data.lunches) {
+      const index = Math.round((weekStart(day(lunch.date)) - thisWeek) / (7 * DAY_MS));
+      if (index < 0) continue;
+      if (!weeks.has(index)) weeks.set(index, []);
+      weeks.get(index).push(lunch);
+    }
+    const cards = [...weeks.keys()].sort((a, b) => a - b).map((index) => {
+      const title =
+        index === 0
+          ? texts.thisWeek
+          : index === 1
+            ? texts.nextWeek
+            : texts.weekOf.replace("{date}", dateText.format(new Date(+thisWeek + index * 7 * DAY_MS)));
+      const card = el("div", { class: "card" }, el("div", { class: "card-header" }, el("span", {}, title)));
+      for (const lunch of weeks.get(index)) card.appendChild(this._lunchRow(entryId, lunch, day, today, weekday, dateText, relative));
+      if (!weeks.get(index).length) card.appendChild(el("div", { class: "empty" }, texts.noLunches));
+      return card;
+    });
+    box.replaceChildren(...cards);
+  }
+
+  _lunchRow(entryId, lunch, day, today, weekday, dateText, relative) {
+    const texts = this._texts();
+    const admin = this._isAdmin();
+    const offset = Math.round((day(lunch.date) - today) / DAY_MS);
+    const button = (text, onclick) => el("button", { class: "text-button small-button", onclick }, text);
+    const actions = admin
+      ? [
+          // Sides of a composed lunch can change until its shopping list goes out.
+          lunch.swap && !lunch.skipped ? button(texts.swap, () => this._openSwapDialog(entryId, lunch)) : null,
+          // Skipping can be undone, so it does not ask first.
+          button(lunch.skipped ? texts.restore : texts.skip, () => this._skip(entryId, lunch.date, !lunch.skipped)),
+        ].filter(Boolean)
+      : [];
+    return el(
+      "div",
+      { class: `lunch${offset < 0 ? " past" : ""}${lunch.skipped ? " skipped" : ""}` },
+      el(
+        "div",
+        { class: "lunch-day" },
+        el("div", { class: "name" }, weekday.format(day(lunch.date))),
+        el("div", { class: "details" }, dateText.format(day(lunch.date))),
+      ),
+      el(
+        "div",
+        { class: "meal-text" },
         el(
           "div",
-          { class: "lunch" },
-          el(
-            "div",
-            { class: "lunch-day" },
-            el("div", { class: "name" }, weekday.format(day(lunch.date))),
-            el("div", { class: "details" }, dateText.format(day(lunch.date))),
-          ),
-          el(
-            "div",
-            { class: "meal-text" },
-            el(
-              "div",
-              { class: "name" },
-              lunch.meal,
-              offset <= 1 ? el("span", { class: "chip" }, relative.format(offset, "day")) : null,
-            ),
-            // Sides of a composed lunch can change until its shopping list goes out.
-            lunch.swap && this._isAdmin()
-              ? el(
-                  "button",
-                  { class: "text-button small-button", onclick: () => this._openSwapDialog(entryId, lunch) },
-                  texts.swap,
-                )
-              : null,
-          ),
+          { class: "name" },
+          el("span", { class: "meal-name" }, lunch.meal),
+          lunch.skipped ? el("span", { class: "chip off" }, texts.skipped) : null,
+          offset >= 0 && offset <= 1 ? el("span", { class: "chip" }, relative.format(offset, "day")) : null,
         ),
-      );
+        actions.length ? el("div", { class: "lunch-actions" }, actions) : null,
+      ),
+    );
+  }
+
+  async _skip(entryId, date, skipped) {
+    try {
+      await this._hass.callWS({ type: "lunch_planner/plan/skip", entry_id: entryId, date, skipped });
+    } catch (err) {
+      alert(`${this._texts().error}: ${err.message || err.code || err}`);
     }
-    if (!lunches.length) card.appendChild(el("div", { class: "empty" }, texts.noLunches));
-    box.replaceChildren(card);
   }
 
   _openSwapDialog(entryId, lunch) {

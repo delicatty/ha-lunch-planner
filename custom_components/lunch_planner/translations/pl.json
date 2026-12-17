@@ -144,9 +144,14 @@
     "panel": {
       "options": {
         "plan": "Plan",
-        "upcoming": "Najbliższe obiady",
+        "this_week": "Ten tydzień",
+        "next_week": "Następny tydzień",
+        "week_of": "Tydzień od {date}",
         "no_lunches": "Nie ma jeszcze zaplanowanych obiadów.",
         "swap": "Wymień dodatki",
+        "skip": "Pomiń",
+        "restore": "Przywróć",
+        "skipped": "pominięty",
         "no_salad": "Bez surówki i warzyw",
         "database": "Baza posiłków",
         "single": "Posiłki o ustalonym składzie",
@@ -281,6 +286,32 @@
         },
         "name": {
           "name": "Nazwa"
+        }
+      }
+    },
+    "skip_lunch": {
+      "name": "Pomiń obiad",
+      "description": "Zdejmuje obiad z planu, także taki, który już minął: kolejne losowania nie unikają tego, czego nie zjedzono, a ten dzień nie dostaje innego obiadu, dopóki pominiętego nie przywrócisz.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Planer",
+          "description": "Potrzebne tylko przy więcej niż jednym planerze."
+        },
+        "date": {
+          "name": "Data"
+        }
+      }
+    },
+    "restore_lunch": {
+      "name": "Przywróć pominięty obiad",
+      "description": "Przywraca pominięty obiad do planu.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Planer",
+          "description": "Potrzebne tylko przy więcej niż jednym planerze."
+        },
+        "date": {
+          "name": "Data"
         }
       }
     }

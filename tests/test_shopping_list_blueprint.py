@@ -14,7 +14,8 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from homeassistant.components import automation
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers.template import render_complex
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -41,9 +42,11 @@ class Shopping:
         self.hass = hass
         self.freezer = freezer
         self.sent: list[str] = []
+        self.data: list[dict] = []
 
     async def record(self, hass, config, variables, context) -> None:
         self.sent.append(config["message"].async_render(variables))
+        self.data.append(render_complex(config.get("data", {}), variables))
 
     async def setup(self, **leaving_work: Any) -> None:
         assert await async_setup_component(
@@ -228,3 +231,99 @@ async def test_a_change_after_the_list_went_out_sends_it_again(
 
     await change_lunch(hass, "2026-11-13", ["potatoes"])
     assert len(shopping.sent) == 2 and "potatoes" in shopping.sent[1]
+
+
+SKIP = "LUNCH_PLANNER_SKIP_sensor.to_buy_"
+
+
+def two_lunches(hass: HomeAssistant) -> None:
+    hass.states.async_set(
+        SENSOR,
+        "bread, rice",
+        {"list_date": TODAY, "shopping_items": ["bread", "rice"],
+         "summary": "Fri: Soup\nSat: Chop", "meal_dates": ["2026-11-13", "2026-11-14"],
+         "meal_labels": ["Fri 13.11", "Sat 14.11"]},
+    )
+
+
+def fake_skip(hass: HomeAssistant) -> list[dict]:
+    """The planner's skip_lunch action: Friday's lunch leaves the list."""
+    calls = []
+
+    async def skip(call: ServiceCall) -> None:
+        calls.append(dict(call.data))
+        dates = [d for d in hass.states.get(SENSOR).attributes["meal_dates"] if d != call.data["date"]]
+        items = ["rice"] if dates else []
+        hass.states.async_set(
+            SENSOR, ", ".join(items),
+            {"list_date": TODAY if dates else None, "shopping_items": items,
+             "summary": "Sat: Chop" if dates else "", "meal_dates": dates,
+             "meal_labels": ["Sat 14.11"] if dates else []},
+        )
+
+    hass.services.async_register("lunch_planner", "skip_lunch", skip)
+    return calls
+
+
+async def press(hass: HomeAssistant, action: str) -> None:
+    hass.bus.async_fire("mobile_app_notification_action", {"action": action})
+    await hass.async_block_till_done()
+
+
+async def test_skip_buttons_in_the_notification(hass: HomeAssistant, shopping: Shopping) -> None:
+    two_lunches(hass)
+    calls = fake_skip(hass)
+    await shopping.setup(skip_title="Pomiń")
+    await shopping.time(17)
+    assert shopping.data[0]["actions"] == [
+        {"action": f"{SKIP}2026-11-13", "title": "Pomiń Fri 13.11"},
+        {"action": f"{SKIP}2026-11-14", "title": "Pomiń Sat 14.11"},
+    ]
+
+    # Another notification's button, or another planner's: nothing.
+    await press(hass, "SOMETHING_ELSE")
+    await press(hass, "LUNCH_PLANNER_SKIP_sensor.other_2026-11-13")
+    assert calls == [] and len(shopping.sent) == 1
+
+    # Skipping Friday sends the list again without it.
+    await press(hass, f"{SKIP}2026-11-13")
+    assert [c["date"] for c in calls] == ["2026-11-13"]
+    assert len(shopping.sent) == 2
+    assert "rice" in shopping.sent[1] and "bread" not in shopping.sent[1]
+    assert shopping.data[1]["actions"] == [{"action": f"{SKIP}2026-11-14", "title": "Pomiń Sat 14.11"}]
+
+    # Skipping the last lunch on the list removes the notification.
+    await press(hass, f"{SKIP}2026-11-14")
+    assert shopping.sent[2] == "clear_notification"
+    assert shopping.data[2] == {"tag": "lunch_planner_shopping"}
+
+
+async def test_skip_buttons_off(hass: HomeAssistant, shopping: Shopping) -> None:
+    await shopping.setup(skip_buttons=False)
+    await shopping.time(17)
+    assert shopping.data[0]["actions"] == []
+
+
+async def test_a_lunch_skipped_in_the_panel_after_the_list_went_out(
+    hass: HomeAssistant, shopping: Shopping
+) -> None:
+    await shopping.setup()
+    await shopping.time(17)
+    assert len(shopping.sent) == 1
+    # Friday's lunch is skipped: no longer on the list, which goes out today.
+    hass.states.async_set(SENSOR, "", {"list_date": "2026-11-16", "shopping_items": ["salt"],
+                                       "meal_dates": ["2026-11-17"]})
+    hass.bus.async_fire(
+        "lunch_planner_plan_updated",
+        {"entry_id": "x", "reason": "skip", "drawn": ["2026-11-13"], "list_dates": [TODAY]},
+    )
+    await hass.async_block_till_done()
+    assert shopping.sent[-1] == "clear_notification"
+
+    # A lunch skipped whose list went out on another day: nothing.
+    hass.bus.async_fire(
+        "lunch_planner_plan_updated",
+        {"entry_id": "x", "reason": "skip", "drawn": ["2026-11-17"], "list_dates": ["2026-11-16"]},
+    )
+    await hass.async_block_till_done()
+    assert len(shopping.sent) == 2

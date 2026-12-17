@@ -116,6 +116,8 @@ class ToBuySensor(LunchPlannerEntity, SensorEntity):
             "shopping_morning": morning,
             "list_date": (day - timedelta(days=1) if morning else day).isoformat(),
             "meal_dates": [m["date"] for m in meals],
+            # Short day names, e.g. "pon 16.11", for buttons in notifications.
+            "meal_labels": [self.planner.day_label(date.fromisoformat(m["date"])) for m in meals],
             "meals": [self.planner.describe(m) for m in meals],
             # One line per lunch, e.g. "pon 16.11: Zupa grzybowa", for messages.
             "summary": "\n".join(lines),

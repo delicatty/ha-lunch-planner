@@ -63,3 +63,25 @@ remove_meal:
       required: true
       selector:
         text:
+
+skip_lunch:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: lunch_planner
+    date:
+      required: true
+      selector:
+        date:
+
+restore_lunch:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: lunch_planner
+    date:
+      required: true
+      selector:
+        date:

@@ -44,6 +44,8 @@ from .const import (
     REASON_FIRST,
     REASON_MISSING,
     REASON_REDRAW,
+    REASON_RESTORE,
+    REASON_SKIP,
     REASON_SWAP,
     REASON_WEEKLY,
     SCHEDULE_EVERY_DAY,
@@ -136,6 +138,9 @@ class LunchPlanner:
         )
         self.items: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
         self.plan: dict[str, dict[str, Any]] = {}
+        # Lunches taken off the plan by hand, kept so they can be put back.
+        # They are not in ``plan``, so draws, sensors and shopping ignore them.
+        self.skipped: dict[str, dict[str, Any]] = {}
         self._listeners: list[CALLBACK_TYPE] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._rng = random.Random()
@@ -184,6 +189,10 @@ class LunchPlanner:
         )
 
     def is_meal_day(self, day: date) -> bool:
+        """Whether ``day`` gets a lunch: a meal weekday, not off, not skipped."""
+        return self._scheduled(day) and day.isoformat() not in self.skipped
+
+    def _scheduled(self, day: date) -> bool:
         return day.weekday() in self.meal_weekdays and day not in self.days_off
 
     def shopping_day(self, day: date) -> date:
@@ -222,6 +231,7 @@ class LunchPlanner:
         }
         migrated = any("summary" in m for c in stored_items.values() for m in c)
         self.plan = dict(data.get("plan", {}))
+        self.skipped = dict(data.get("skipped", {}))
         if migrated:
             self._schedule_save()
 
@@ -233,6 +243,7 @@ class LunchPlanner:
         return {
             "items": self.items,
             "plan": self.plan,
+            "skipped": self.skipped,
         }
 
     async def async_flush(self) -> None:
@@ -444,11 +455,43 @@ class LunchPlanner:
                 self.plan[iso] = drawn[iso]
             else:
                 self.plan.pop(iso, None)
-        oldest = (self.today() - timedelta(days=HISTORY_DAYS)).isoformat()
-        self.plan = {iso: meal for iso, meal in sorted(self.plan.items()) if iso >= oldest}
+        self._prune()
         self.hass.bus.async_fire(EVENT_PLAN_UPDATED, self._plan_event(days, reason))
         self._changed()
         return days
+
+    def _prune(self) -> None:
+        """Forget lunches older than ``HISTORY_DAYS``."""
+        oldest = (self.today() - timedelta(days=HISTORY_DAYS)).isoformat()
+        self.plan = {iso: meal for iso, meal in sorted(self.plan.items()) if iso >= oldest}
+        self.skipped = {iso: meal for iso, meal in sorted(self.skipped.items()) if iso >= oldest}
+
+    @callback
+    def skip(self, day: date) -> None:
+        """Take the lunch on ``day`` off the plan: it did not or will not happen.
+
+        Past lunches too, so later draws don't avoid what was not eaten. The
+        day gets no other lunch until it is restored.
+        """
+        iso = day.isoformat()
+        if iso not in self.plan:
+            raise HomeAssistantError(f"There is no lunch on {day}")
+        self.skipped[iso] = self.plan.pop(iso)
+        self._prune()
+        self.hass.bus.async_fire(EVENT_PLAN_UPDATED, self._plan_event([day], REASON_SKIP))
+        self._changed()
+
+    @callback
+    def restore(self, day: date) -> None:
+        """Put a skipped lunch back on the plan."""
+        iso = day.isoformat()
+        if iso not in self.skipped:
+            raise HomeAssistantError(f"The lunch on {day} is not skipped")
+        if not self._scheduled(day):
+            raise HomeAssistantError(f"{day} is not a meal day")
+        self.plan[iso] = self.skipped.pop(iso)
+        self.hass.bus.async_fire(EVENT_PLAN_UPDATED, self._plan_event([day], REASON_RESTORE))
+        self._changed()
 
     def _plan_event(
         self, drawn: list[date], reason: str, week_of: date | None = None
@@ -475,6 +518,8 @@ class LunchPlanner:
             "entry_id": self.entry.entry_id,
             "reason": reason,
             "drawn": [d.isoformat() for d in sorted(drawn)],
+            # The days the shopping lists of the drawn days go out.
+            "list_dates": sorted({self.list_day(d).isoformat() for d in drawn}),
             "meals": meals,
             "summary": "\n".join(f"{m['label']}: {m['meal']}" for m in meals),
         }

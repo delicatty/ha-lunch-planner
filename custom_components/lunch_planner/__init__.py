@@ -28,6 +28,8 @@ from .const import (
     SERVICE_REDRAW,
     REMOVED_OPTIONS,
     SERVICE_REMOVE_MEAL,
+    SERVICE_RESTORE_LUNCH,
+    SERVICE_SKIP_LUNCH,
     SCHEDULE_WORKDAYS,
 )
 from .manager import LunchPlanner
@@ -41,6 +43,12 @@ _REDRAW_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
         vol.Optional(ATTR_DATE): cv.date,
+    }
+)
+_DAY_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_DATE): cv.date,
     }
 )
 
@@ -130,6 +138,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         planner.delete_meal(meal["uid"])
 
+    async def skip_lunch(call: ServiceCall) -> None:
+        await async_check_admin(hass, call.context)
+        _planner_for(hass, call).skip(call.data[ATTR_DATE])
+
+    async def restore_lunch(call: ServiceCall) -> None:
+        await async_check_admin(hass, call.context)
+        _planner_for(hass, call).restore(call.data[ATTR_DATE])
+
+    hass.services.async_register(DOMAIN, SERVICE_SKIP_LUNCH, skip_lunch, _DAY_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_RESTORE_LUNCH, restore_lunch, _DAY_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_ADD_MEAL, add_meal, _ADD_MEAL_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_REMOVE_MEAL, remove_meal, _REMOVE_MEAL_SCHEMA)
     websocket.async_register(hass)
