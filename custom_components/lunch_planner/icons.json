@@ -11,11 +11,16 @@
     },
     "button": {
       "redraw": { "default": "mdi:dice-multiple" }
+    },
+    "switch": {
+      "pause": { "default": "mdi:pause-circle-outline", "state": { "on": "mdi:pause-circle" } }
     }
   },
   "services": {
     "redraw": { "service": "mdi:dice-multiple" },
     "add_meal": { "service": "mdi:food-variant" },
-    "remove_meal": { "service": "mdi:food-off" }
+    "remove_meal": { "service": "mdi:food-off" },
+    "skip_lunch": { "service": "mdi:calendar-remove" },
+    "restore_lunch": { "service": "mdi:calendar-check" }
   }
 }

@@ -20,7 +20,7 @@ from .planner import (
 )
 
 DOMAIN = "lunch_planner"
-PLATFORMS = [Platform.BUTTON, Platform.CALENDAR, Platform.SENSOR]
+PLATFORMS = [Platform.BUTTON, Platform.CALENDAR, Platform.SENSOR, Platform.SWITCH]
 
 STORAGE_VERSION = 1
 HISTORY_DAYS = 60
@@ -142,3 +142,5 @@ REASON_FIRST = "first"
 REASON_SWAP = "swap"
 REASON_SKIP = "skip"
 REASON_RESTORE = "restore"
+REASON_PAUSE = "pause"
+REASON_RESUME = "resume"

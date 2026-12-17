@@ -152,6 +152,8 @@
         "skip": "Pomiń",
         "restore": "Przywróć",
         "skipped": "pominięty",
+        "paused": "wstrzymany",
+        "paused_note": "Obiady są wstrzymane: nic się nie losuje i nie wychodzą listy zakupów, dopóki nie wyłączysz pauzy.",
         "no_salad": "Bez surówki i warzyw",
         "database": "Baza posiłków",
         "single": "Posiłki o ustalonym składzie",
@@ -224,6 +226,11 @@
     "button": {
       "redraw": {
         "name": "Losuj ponownie nadchodzące obiady"
+      }
+    },
+    "switch": {
+      "pause": {
+        "name": "Wstrzymaj obiady"
       }
     }
   },

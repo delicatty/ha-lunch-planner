@@ -152,6 +152,8 @@
         "skip": "Skip",
         "restore": "Put back",
         "skipped": "skipped",
+        "paused": "paused",
+        "paused_note": "Lunches are paused: nothing is drawn and no shopping lists go out until the pause is switched off.",
         "no_salad": "No salad or vegetables",
         "database": "Meal database",
         "single": "Single dishes",
@@ -224,6 +226,11 @@
     "button": {
       "redraw": {
         "name": "Draw upcoming lunches again"
+      }
+    },
+    "switch": {
+      "pause": {
+        "name": "Pause lunches"
       }
     }
   },

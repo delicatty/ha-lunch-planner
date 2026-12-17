@@ -85,13 +85,15 @@ def ws_plan_subscribe(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
                 "meal": planner.describe(meal),
                 "skipped": iso in planner.skipped,
             }
+            if iso in planner.pause["skipped"]:
+                lunch["paused"] = True
             if iso in planner.plan and planner.swappable(date.fromisoformat(iso)):
                 sides = {p["category"]: p["uid"] for p in meal["parts"]}
                 lunch["swap"] = {"starch": sides.get("starch"), "salad": sides.get("salad")}
             lunches.append(lunch)
         connection.send_message(
             websocket_api.event_message(
-                msg["id"], {"lunches": lunches, "week_start": planner.week_start}
+                msg["id"], {"lunches": lunches, "week_start": planner.week_start, "paused": planner.paused}
             )
         )
 

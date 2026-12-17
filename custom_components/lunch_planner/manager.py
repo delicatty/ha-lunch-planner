@@ -43,8 +43,10 @@ from .const import (
     LOCK_TIME,
     REASON_FIRST,
     REASON_MISSING,
+    REASON_PAUSE,
     REASON_REDRAW,
     REASON_RESTORE,
+    REASON_RESUME,
     REASON_SKIP,
     REASON_SWAP,
     REASON_WEEKLY,
@@ -122,6 +124,9 @@ def _all_day_dates(events: list[dict[str, Any]]) -> set[date]:
     return days
 
 
+_NO_PAUSE: dict[str, Any] = {"active": False, "since": None, "until": None, "skipped": []}
+
+
 def _parse_time(value: str) -> tuple[int, int, int]:
     parts = [int(p) for p in str(value).split(":")] + [0, 0]
     return parts[0], parts[1], parts[2]
@@ -141,6 +146,9 @@ class LunchPlanner:
         # Lunches taken off the plan by hand, kept so they can be put back.
         # They are not in ``plan``, so draws, sensors and shopping ignore them.
         self.skipped: dict[str, dict[str, Any]] = {}
+        # The pause switch: when it was last switched on and off, and the
+        # lunches it skipped (put back when it is switched off).
+        self.pause: dict[str, Any] = dict(_NO_PAUSE)
         self._listeners: list[CALLBACK_TYPE] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._rng = random.Random()
@@ -232,6 +240,7 @@ class LunchPlanner:
         migrated = any("summary" in m for c in stored_items.values() for m in c)
         self.plan = dict(data.get("plan", {}))
         self.skipped = dict(data.get("skipped", {}))
+        self.pause = {**_NO_PAUSE, **data.get("pause", {})}
         if migrated:
             self._schedule_save()
 
@@ -244,6 +253,7 @@ class LunchPlanner:
             "items": self.items,
             "plan": self.plan,
             "skipped": self.skipped,
+            "pause": self.pause,
         }
 
     async def async_flush(self) -> None:
@@ -490,8 +500,76 @@ class LunchPlanner:
         if not self._scheduled(day):
             raise HomeAssistantError(f"{day} is not a meal day")
         self.plan[iso] = self.skipped.pop(iso)
+        if iso in self.pause["skipped"]:
+            self.pause = {**self.pause, "skipped": [d for d in self.pause["skipped"] if d != iso]}
         self.hass.bus.async_fire(EVENT_PLAN_UPDATED, self._plan_event([day], REASON_RESTORE))
         self._changed()
+
+    # -- pause ---------------------------------------------------------------
+
+    @property
+    def paused(self) -> bool:
+        return bool(self.pause["active"])
+
+    @callback
+    def set_paused(self, paused: bool) -> None:
+        """Pause lunches, or end the pause.
+
+        Pausing skips every lunch from tomorrow on and stops all draws.
+        Ending it puts back the lunches it skipped that are still ahead, and
+        draws nothing: a week whose weekly draw fell in the pause stays empty
+        until it is drawn by hand.
+        """
+        if paused == self.paused:
+            return
+        now = dt_util.now()
+        tomorrow = (now.date() + timedelta(days=1)).isoformat()
+        if paused:
+            days = sorted(iso for iso in self.plan if iso >= tomorrow)
+            for iso in days:
+                self.skipped[iso] = self.plan.pop(iso)
+            self.pause = {"active": True, "since": now.isoformat(), "until": None, "skipped": days}
+        else:
+            days = [
+                iso
+                for iso in self.pause["skipped"]
+                if iso >= tomorrow and iso in self.skipped and self._scheduled(date.fromisoformat(iso))
+            ]
+            for iso in days:
+                self.plan[iso] = self.skipped.pop(iso)
+            self.pause = {**self.pause, "active": False, "until": now.isoformat(), "skipped": []}
+        self._prune()
+        self.hass.bus.async_fire(
+            EVENT_PLAN_UPDATED,
+            self._plan_event(
+                [date.fromisoformat(iso) for iso in days],
+                REASON_PAUSE if paused else REASON_RESUME,
+                week_of=now.date(),
+            ),
+        )
+        self._changed()
+
+    def _draw_moment(self, day: date) -> datetime:
+        """When the weekly draw for the week of ``day`` is (or was) due."""
+        start = day - timedelta(days=(day.weekday() - self.week_start) % 7)
+        draw_weekday = WEEKDAYS.index(self.option(CONF_DRAW_WEEKDAY))
+        draw_day = start - timedelta(days=7 - (draw_weekday - start.weekday()) % 7)
+        hour, minute, second = _parse_time(self.option(CONF_DRAW_TIME))
+        return dt_util.start_of_local_day(draw_day).replace(hour=hour, minute=minute, second=second)
+
+    def _auto_drawn(self, day: date) -> bool:
+        """Whether automatic draws (first start, missing lunches) may fill ``day``.
+
+        Not during a pause, and not in a week whose weekly draw fell in the
+        last pause: that week is drawn by hand.
+        """
+        if self.paused:
+            return False
+        since, until = self.pause["since"], self.pause["until"]
+        if since and until:
+            moment = self._draw_moment(day)
+            return not dt_util.parse_datetime(since) <= moment < dt_util.parse_datetime(until)
+        return True
 
     def _plan_event(
         self, drawn: list[date], reason: str, week_of: date | None = None
@@ -543,6 +621,8 @@ class LunchPlanner:
 
     async def async_redraw(self, day: date | None = None) -> list[date]:
         """Draw one day again, or all upcoming days that can still change."""
+        if self.paused:
+            raise HomeAssistantError("Lunches are paused")
         await self.async_refresh_days_off(until=day)
         self._remove_days_off()
         if day is not None:
@@ -560,11 +640,7 @@ class LunchPlanner:
 
     def _next_weekly_draw(self) -> datetime:
         """When the weekly draw plans the next week: still ahead, or missed."""
-        start = planner.next_week_start(self.today(), self.week_start)
-        draw_weekday = WEEKDAYS.index(self.option(CONF_DRAW_WEEKDAY))
-        day = start - timedelta(days=7 - (draw_weekday - start.weekday()) % 7)
-        hour, minute, second = _parse_time(self.option(CONF_DRAW_TIME))
-        return dt_util.start_of_local_day(day).replace(hour=hour, minute=minute, second=second)
+        return self._draw_moment(planner.next_week_start(self.today(), self.week_start))
 
     @callback
     def async_ensure_plan(self) -> None:
@@ -575,13 +651,13 @@ class LunchPlanner:
         lunches whose shopping list is due before it are drawn on their own.
         """
         today = self.today()
-        if any(date.fromisoformat(iso) > today for iso in self.plan):
+        if self.paused or any(date.fromisoformat(iso) > today for iso in self.plan):
             return
-        days = self._rest_of_week()
+        days = [d for d in self._rest_of_week() if self._auto_drawn(d)]
         if not [d for d in days if not self.is_locked(d)]:
             if dt_util.now() < self._next_weekly_draw():
                 return
-            days = self._next_week()
+            days = [d for d in self._next_week() if self._auto_drawn(d)]
         self._draw(days, REASON_FIRST)
 
     @callback
@@ -589,8 +665,10 @@ class LunchPlanner:
         """Fill in the next week; lunches drawn earlier for it stay.
 
         The event goes out also when nothing was left to draw, so the weekly
-        plan is sent at the usual time.
+        plan is sent at the usual time. During a pause nothing happens.
         """
+        if self.paused:
+            return []
         days = self._next_week()
         if not days:
             return []
@@ -634,6 +712,7 @@ class LunchPlanner:
                 self.is_meal_day(day)
                 and day.isoformat() not in self.plan
                 and self.list_day(day) <= today
+                and self._auto_drawn(day)
             ):
                 missing.append(day)
         if missing:

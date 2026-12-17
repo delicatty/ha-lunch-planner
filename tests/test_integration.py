@@ -318,6 +318,7 @@ async def test_websocket_plan_subscription(
     event = (await client.receive_json())["event"]
     assert event == {
         "week_start": 0,
+        "paused": False,
         "lunches": [
             {"date": "2026-11-10", "meal": "Zupa grzybowa", "skipped": False},
             {"date": "2026-11-11", "meal": "Spaghetti", "skipped": False},
@@ -515,6 +516,81 @@ async def test_skipped_meals_are_not_avoided(
     assert await thursday() == {"Pierogi"}  # never two days in a row
     planner.skip(date(2026, 11, 11))
     assert await thursday() == {"Pierogi", "Spaghetti"}
+
+
+async def test_pause(
+    hass_pl: HomeAssistant, hass_read_only_user, freezer: FrozenDateTimeFactory
+) -> None:
+    """The pause skips the lunches ahead and stops every draw; switched off, it
+    puts back what is still ahead and draws nothing."""
+    hass = hass_pl
+    freezer.move_to(local(WEDNESDAY_NOON))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    await fill_database(hass, entry)
+    planner = entry.runtime_data
+    await planner.async_redraw()
+    thursday, friday = planner.plan["2026-11-12"], planner.plan["2026-11-13"]
+    planner.skip(date(2026, 11, 12))  # by hand, before the pause
+    pause = entity(hass, entry, "switch", "pause")
+    to_buy = entity(hass, entry, "sensor", "to_buy")
+    events = capture_plan_events(hass)
+
+    async def switch(on: bool, context: Context | None = None) -> None:
+        await hass.services.async_call(
+            "switch", "turn_on" if on else "turn_off", {"entity_id": pause},
+            blocking=True, context=context,
+        )
+        await hass.async_block_till_done()
+
+    with pytest.raises(Unauthorized):
+        await switch(True, Context(user_id=hass_read_only_user.id))
+    assert hass.states.get(pause).state == "off"
+
+    await switch(True)
+    assert hass.states.get(pause).state == "on"
+    assert planner.plan == {}
+    assert planner.skipped == {"2026-11-12": thursday, "2026-11-13": friday}
+    assert hass.states.get(to_buy).state == "unknown"  # no shopping list
+    assert events[-1].data["reason"] == "pause"
+    assert events[-1].data["drawn"] == ["2026-11-13"]
+    with pytest.raises(HomeAssistantError):
+        await planner.async_redraw()
+
+    # Off: Friday is back, Thursday was skipped by hand and stays skipped.
+    await switch(False)
+    assert planner.plan == {"2026-11-13": friday}
+    assert set(planner.skipped) == {"2026-11-12"}
+    assert events[-1].data["reason"] == "resume"
+
+    # Paused again over the weekly draw, which then draws nothing.
+    await switch(True)
+    count = len(events)
+    freezer.move_to(local("2026-11-14 09:00:00"))  # Saturday
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    planner._draw_missing()
+    assert planner.plan == {} and len(events) == count
+
+    # It survives a restart.
+    await planner.async_flush()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    planner = entry.runtime_data
+    assert planner.paused and hass.states.get(pause).state == "on"
+
+    # Sunday, off: Friday is over and stays skipped. The next week, whose
+    # weekly draw fell in the pause, is not drawn on its own...
+    freezer.move_to(local("2026-11-15 10:00:00"))
+    await switch(False)
+    assert planner.plan == {}
+    assert "2026-11-13" in planner.skipped
+    planner._draw_missing()
+    planner.async_ensure_plan()
+    assert planner.plan == {}
+    # ... only by hand.
+    await planner.async_redraw()
+    assert sorted(planner.plan) == [f"2026-11-{d}" for d in range(16, 21)]
 
 
 async def test_websocket_meal_editing(hass_pl: HomeAssistant, hass_ws_client) -> None:

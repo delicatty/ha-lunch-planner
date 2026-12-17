@@ -67,6 +67,13 @@ adding to a shopping list are done by automations; two ready
   soup. A skipped lunch stays in the panel, crossed out, and can be put back.
   Skipping a lunch that was already bought is allowed, but its shopping stays
   on the to-do lists.
+- **Pause lunches** (a switch, in the panel's *Actions*) stops lunches for a
+  while, apart from days off in calendars. Switching it on skips every lunch
+  from tomorrow on, so no shopping lists go out, and stops all draws: weekly,
+  missing lunches and drawing again. Switching it off puts back the lunches it
+  skipped that are still ahead, and draws nothing: a week whose weekly draw
+  fell in the pause stays empty until you draw it with **Draw upcoming lunches
+  again**.
 
 ## Installation
 
@@ -141,6 +148,7 @@ All entities belong to one device per planner, named after the planner
 | Next shopping (sensor) | Date of the next shopping day (today or later) |
 | To buy (sensor) | What to buy on that day, as text (cut at 255 characters); attributes `shopping_date`, `shopping_morning` (bought in the morning of the lunch day), `list_date` (when the list goes out), `shopping_items` (the whole list), `meal_dates`, `meal_labels` (short day names), `meals`, `summary` (one line per lunch) |
 | Draw upcoming lunches again (button) | Draws again all upcoming lunches whose shopping list is not out yet |
+| Pause lunches (switch) | On: no lunches from tomorrow and no draws, until switched off |
 
 Entity IDs are made by Home Assistant, not by the integration, from the
 planner's name and the entity's name in the language of your Home Assistant
@@ -160,7 +168,7 @@ them by their unique IDs.
   `lunch_planner.restore_lunch` puts it back.
 - Event `lunch_planner_plan_updated` after every change of the plan, with
   `entry_id`, `reason` (`weekly`, `redraw`, `missing`, `first`, `swap`, `skip`,
-  `restore`), `drawn` (the changed dates; empty for a weekly draw of a week
+  `restore`, `pause`, `resume`), `drawn` (the changed dates; empty for a weekly draw of a week
   drawn earlier), `list_dates` (when their shopping lists go out),
   `meals` (every planned day from tomorrow to the end of that week: `date`,
   `label`, `meal`, `shopping_items`) and `summary` (one line per lunch).
@@ -260,6 +268,13 @@ i **surówki lub warzyw**.
   losowania nie unikają jego dań i nie liczą jego zupy. Pominięty obiad
   zostaje w panelu przekreślony i można go przywrócić. Pominąć można też obiad,
   na który już zrobiono zakupy, ale to, co trafiło na listy to-do, tam zostaje.
+- Przełącznik **Wstrzymaj obiady** (w sekcji „Akcje” panelu) to pauza
+  niezależna od dni wolnych z kalendarzy. Włączony pomija wszystkie obiady od
+  jutra, więc nie wychodzą listy zakupów, i wstrzymuje każde losowanie
+  (tygodniowe, brakujących obiadów i ponowne). Wyłączony przywraca obiady,
+  które pominął, a które jeszcze się nie odbyły, i niczego nie losuje: tydzień,
+  którego losowanie wypadło w czasie pauzy, zostaje pusty, dopóki nie
+  wylosujesz go przyciskiem „Losuj ponownie nadchodzące obiady”.
 - Przy pierwszym uruchomieniu i gdy Home Assistant był wyłączony w czasie
   losowania, reszta tygodnia (albo następny tydzień) losuje się od razu.
   Uruchomienie przed losowaniem tygodniowym (np. w piątek wieczorem) zostawia

@@ -24,6 +24,8 @@ const TEXT_KEYS = {
   skip: "skip",
   restore: "restore",
   skipped: "skipped",
+  paused: "paused",
+  pausedNote: "paused_note",
   noLunches: "no_lunches",
   swap: "swap",
   noSalad: "no_salad",
@@ -153,6 +155,10 @@ const STYLE = `
   .lunch.past .lunch-day, .lunch.past .meal-name { opacity: 0.6; }
   .lunch.skipped .meal-name { text-decoration: line-through; opacity: 0.6; }
   .card + .card { margin-top: 16px; }
+  .note {
+    padding: 10px 16px; font-size: 14px; border-top: 1px solid var(--divider-color, #e0e0e0);
+    background: rgba(var(--rgb-warning-color, 255, 166, 0), 0.12);
+  }
   .empty { padding: 12px 16px 16px; color: var(--secondary-text-color); font-size: 14px; border-top: 1px solid var(--divider-color, #e0e0e0); }
   /* A switch like Home Assistant's own, built from a checkbox. */
   input.toggle {
@@ -256,7 +262,7 @@ class LunchPlannerPanel extends HTMLElement {
     this._building = false;
     this._meals = {}; // entry_id -> {category: [meal]}
     this._mealBoxes = {}; // entry_id -> element holding the meal lists
-    this._lunches = {}; // entry_id -> {lunches: [{date, meal, skipped, swap}], week_start}
+    this._lunches = {}; // entry_id -> {lunches: [{date, meal, skipped, paused, swap}], week_start, paused}
     this._lunchBoxes = {}; // entry_id -> element holding the lunches of this week on
     this._timer = null;
     this._unsubs = [];
@@ -491,30 +497,41 @@ class LunchPlannerPanel extends HTMLElement {
       this._lunchBoxes[planner.entry_id] = lunchBox;
       this._renderLunches(planner.entry_id);
 
-      if (e.redraw && this._isAdmin()) {
+      if ((e.pause || e.redraw) && this._isAdmin()) {
         const actions = el("div", { class: "stack" });
         side.append(el("h2", {}, texts.actions), actions);
-        // Tapping the tile or its icon asks first; holding does nothing.
-        const press = {
-          action: "perform-action",
-          perform_action: "button.press",
-          target: { entity_id: e.redraw },
-          confirmation: { text: texts.redrawConfirm },
-        };
-        this._card(
-          helpers,
-          {
-            type: "tile",
-            entity: e.redraw,
-            name: this._name(e.redraw, planner.title),
-            hide_state: true,
-            tap_action: press,
-            icon_tap_action: press,
-            hold_action: { action: "none" },
-            double_tap_action: { action: "none" },
-          },
-          actions,
-        );
+        const noHold = { hold_action: { action: "none" }, double_tap_action: { action: "none" } };
+        // Pausing can be undone, so tapping toggles it right away.
+        if (e.pause) {
+          const toggle = { action: "toggle" };
+          this._card(
+            helpers,
+            { type: "tile", entity: e.pause, name: this._name(e.pause, planner.title), tap_action: toggle, icon_tap_action: toggle, ...noHold },
+            actions,
+          );
+        }
+        // Drawing again asks first.
+        if (e.redraw) {
+          const press = {
+            action: "perform-action",
+            perform_action: "button.press",
+            target: { entity_id: e.redraw },
+            confirmation: { text: texts.redrawConfirm },
+          };
+          this._card(
+            helpers,
+            {
+              type: "tile",
+              entity: e.redraw,
+              name: this._name(e.redraw, planner.title),
+              hide_state: true,
+              tap_action: press,
+              icon_tap_action: press,
+              ...noHold,
+            },
+            actions,
+          );
+        }
       }
 
       const box = el("div");
@@ -563,6 +580,7 @@ class LunchPlannerPanel extends HTMLElement {
             ? texts.nextWeek
             : texts.weekOf.replace("{date}", dateText.format(new Date(+thisWeek + index * 7 * DAY_MS)));
       const card = el("div", { class: "card" }, el("div", { class: "card-header" }, el("span", {}, title)));
+      if (index === 0 && data.paused) card.appendChild(el("div", { class: "note" }, texts.pausedNote));
       for (const lunch of weeks.get(index)) card.appendChild(this._lunchRow(entryId, lunch, day, today, weekday, dateText, relative));
       if (!weeks.get(index).length) card.appendChild(el("div", { class: "empty" }, texts.noLunches));
       return card;
@@ -599,7 +617,7 @@ class LunchPlannerPanel extends HTMLElement {
           "div",
           { class: "name" },
           el("span", { class: "meal-name" }, lunch.meal),
-          lunch.skipped ? el("span", { class: "chip off" }, texts.skipped) : null,
+          lunch.skipped ? el("span", { class: "chip off" }, lunch.paused ? texts.paused : texts.skipped) : null,
           offset >= 0 && offset <= 1 ? el("span", { class: "chip" }, relative.format(offset, "day")) : null,
         ),
         actions.length ? el("div", { class: "lunch-actions" }, actions) : null,
