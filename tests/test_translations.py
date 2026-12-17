@@ -53,3 +53,14 @@ def test_notification_texts_exist(lang):
     assert set(options) == expected
     assert "{meal}" in options["event"]
     assert "{name}" in options["soup_format"]
+
+
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_panel_placeholders_are_passed(lang):
+    """Home Assistant logs an error each time a text with {placeholders} is
+    looked up without their values, so the panel must list them in TEXT_ARGS."""
+    script = (ROOT / "frontend" / "panel.js").read_text(encoding="utf-8")
+    block = script[script.index("const TEXT_ARGS = {") : script.index("};", script.index("const TEXT_ARGS"))]
+    declared = {key: set(re.findall(r'"([a-z_]+)"', names)) for key, names in re.findall(r"(\w+): \[([^\]]*)\]", block)}
+    for key, text in load(lang)["selector"]["panel"]["options"].items():
+        assert set(re.findall(r"\{(\w+)\}", text)) == declared.get(key, set()), key

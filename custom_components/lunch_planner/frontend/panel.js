@@ -58,6 +58,12 @@ const TEXT_KEYS = {
   deleteConfirm: "delete_confirm",
   error: "error",
 };
+// Texts with placeholders ({date}) and their names: Home Assistant's
+// localize() wants the values, so these become functions taking them.
+const TEXT_ARGS = {
+  week_of: ["date"],
+  main_invalid: ["min"],
+};
 // Tab -> path under the panel's URL.
 const TABS = [
   ["plan", ""],
@@ -342,16 +348,18 @@ class LunchPlannerPanel extends HTMLElement {
     if (this._built) this._subscribe();
   }
 
-  _t(key) {
+  _t(key, args) {
     const text = this._localize
-      ? this._localize(`component.lunch_planner.selector.panel.options.${key}`)
+      ? this._localize(`component.lunch_planner.selector.panel.options.${key}`, args)
       : "";
     return text || key;
   }
 
   _texts() {
     const texts = {};
-    for (const [prop, key] of Object.entries(TEXT_KEYS)) texts[prop] = this._t(key);
+    for (const [prop, key] of Object.entries(TEXT_KEYS)) {
+      texts[prop] = TEXT_ARGS[key] ? (args) => this._t(key, args) : this._t(key);
+    }
     texts.categories = Object.fromEntries(CATEGORIES.map((c) => [c, this._t(`category_${c}`)]));
     return texts;
   }
@@ -583,7 +591,7 @@ class LunchPlannerPanel extends HTMLElement {
           ? texts.thisWeek
           : index === 1
             ? texts.nextWeek
-            : texts.weekOf.replace("{date}", dateText.format(new Date(+thisWeek + index * 7 * DAY_MS)));
+            : texts.weekOf({ date: dateText.format(new Date(+thisWeek + index * 7 * DAY_MS)) });
       const card = el("div", { class: "card" }, el("div", { class: "card-header" }, el("span", {}, title)));
       if (index === 0 && data.paused) card.appendChild(el("div", { class: "note" }, texts.pausedNote));
       for (const lunch of weeks.get(index)) card.appendChild(this._lunchRow(entryId, lunch, day, today, weekday, dateText, relative));
@@ -890,7 +898,7 @@ class LunchPlannerPanel extends HTMLElement {
           if (!name.value.trim()) return;
           const mainValue = main.value.trim();
           if (mainField && mainValue && (mainValue.length < MAIN_MIN_LENGTH || /\s/.test(mainValue))) {
-            error.textContent = texts.mainInvalid.replace("{min}", MAIN_MIN_LENGTH);
+            error.textContent = texts.mainInvalid({ min: MAIN_MIN_LENGTH });
             main.focus();
             return;
           }
