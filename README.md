@@ -67,7 +67,8 @@ adding to a shopping list are done by automations; two ready
   soup. A skipped lunch stays in the panel, crossed out, and can be put back.
   Skipping a lunch that was already bought is allowed, but its shopping stays
   on the to-do lists.
-- **Pause lunches** (a switch, in the panel's *Actions*) stops lunches for a
+- **Pause lunch planning** (a switch, in the panel's *Actions*; *planning
+  active* or *paused*) stops lunches for a
   while, apart from days off in calendars. Switching it on skips every lunch
   from tomorrow on, so no shopping lists go out, and stops all draws: weekly,
   missing lunches and drawing again. Switching it off puts back the lunches it
@@ -148,7 +149,7 @@ All entities belong to one device per planner, named after the planner
 | Next shopping (sensor) | Date of the next shopping day (today or later) |
 | To buy (sensor) | What to buy on that day, as text (cut at 255 characters); attributes `shopping_date`, `shopping_morning` (bought in the morning of the lunch day), `list_date` (when the list goes out), `shopping_items` (the whole list), `meal_dates`, `meal_labels` (short day names), `meals`, `summary` (one line per lunch) |
 | Draw upcoming lunches again (button) | Draws again all upcoming lunches whose shopping list is not out yet |
-| Pause lunches (switch) | On: no lunches from tomorrow and no draws, until switched off |
+| Pause lunch planning (switch) | *Paused*: no lunches from tomorrow and no draws, until switched back to *planning active* |
 
 Entity IDs are made by Home Assistant, not by the integration, from the
 planner's name and the entity's name in the language of your Home Assistant
@@ -268,7 +269,8 @@ i **surówki lub warzyw**.
   losowania nie unikają jego dań i nie liczą jego zupy. Pominięty obiad
   zostaje w panelu przekreślony i można go przywrócić. Pominąć można też obiad,
   na który już zrobiono zakupy, ale to, co trafiło na listy to-do, tam zostaje.
-- Przełącznik **Wstrzymaj obiady** (w sekcji „Akcje” panelu) to pauza
+- Przełącznik **Wstrzymaj planowanie obiadów** (w sekcji „Akcje” panelu, stan
+  „planowanie aktywne” albo „wstrzymano”) to pauza
   niezależna od dni wolnych z kalendarzy. Włączony pomija wszystkie obiady od
   jutra, więc nie wychodzą listy zakupów, i wstrzymuje każde losowanie
   (tygodniowe, brakujących obiadów i ponowne). Wyłączony przywraca obiady,

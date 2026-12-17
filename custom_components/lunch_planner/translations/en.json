@@ -230,7 +230,11 @@
     },
     "switch": {
       "pause": {
-        "name": "Pause lunches"
+        "name": "Pause lunch planning",
+        "state": {
+          "off": "planning active",
+          "on": "paused"
+        }
       }
     }
   },

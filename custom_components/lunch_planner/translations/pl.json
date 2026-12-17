@@ -230,7 +230,11 @@
     },
     "switch": {
       "pause": {
-        "name": "Wstrzymaj obiady"
+        "name": "Wstrzymaj planowanie obiadów",
+        "state": {
+          "off": "planowanie aktywne",
+          "on": "wstrzymano"
+        }
       }
     }
   },
