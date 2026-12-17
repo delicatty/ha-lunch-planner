@@ -261,6 +261,29 @@ async def test_item_description_and_disabled_items(
         assert meal["parts"][0]["ingredients"] == ["passata", "śmietana", "makaron"]
 
 
+async def test_add_meal_with_a_main_ingredient(hass_pl: HomeAssistant) -> None:
+    hass = hass_pl
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    planner = entry.runtime_data
+
+    async def add(**data) -> None:
+        await hass.services.async_call(DOMAIN, "add_meal", data, blocking=True)
+
+    await add(category="dish", name="Wrap z kurczakiem", main="kurczak")
+    assert planner.find_by_name("dish", "Wrap z kurczakiem")["main"] == "kurczak"
+    # Changed without it, the meal keeps its main ingredient.
+    await add(category="dish", name="Wrap z kurczakiem", ingredients="tortilla")
+    assert planner.find_by_name("dish", "Wrap z kurczakiem")["main"] == "kurczak"
+    assert planner.catalog()["dish"][0].main == "kurczak"
+    await add(category="protein", name="Pierś z kurczaka", main="kurczak")
+    assert planner.find_by_name("protein", "Pierś z kurczaka")["main"] is None
+    with pytest.raises(ServiceValidationError) as err:
+        await add(category="dish", name="Wrap z kurczakiem", main="pierś kurczaka")
+    assert err.value.translation_key == "main_invalid"
+    assert planner.find_by_name("dish", "Wrap z kurczakiem")["main"] == "kurczak"
+
+
 async def test_add_meal_updates_by_name_and_remove_meal(hass_pl: HomeAssistant) -> None:
     hass = hass_pl
     entry = make_entry()
@@ -624,7 +647,7 @@ async def test_websocket_meal_editing(hass_pl: HomeAssistant, hass_ws_client) ->
     meal = update["event"]["meals"]["soup"][0]
     assert meal == {
         "uid": uid, "name": "Botwinkowa", "ingredients": ["botwinka", "śmietana"],
-        "season": [5, 7], "active": True,
+        "season": [5, 7], "active": True, "main": None,
     }
 
     # Change it and move it to another category.
@@ -638,6 +661,30 @@ async def test_websocket_meal_editing(hass_pl: HomeAssistant, hass_ws_client) ->
     event = next(m for m in messages if "event" in m)["event"]["meals"]
     assert event["soup"] == []
     assert event["dish"][0]["active"] is False and event["dish"][0]["season"] is None
+
+    # A complete main course keeps its main ingredient, trimmed; other categories don't.
+    for category, expected in (("dish", "kurczak"), ("soup", None)):
+        await client.send_json_auto_id(
+            {
+                "type": "lunch_planner/meals/save", "entry_id": entry.entry_id, "category": category,
+                "uid": uid, "name": "Botwinkowa", "main": "  kurczak ",
+            }
+        )
+        messages = [await client.receive_json(), await client.receive_json()]
+        event = next(m for m in messages if "event" in m)["event"]["meals"]
+        assert event[category][0]["main"] == expected
+    # One word of at least 3 letters.
+    for main in ("kurczak z rożna", "ry"):
+        await client.send_json_auto_id(
+            {"type": "lunch_planner/meals/save", "entry_id": entry.entry_id, "category": "dish",
+             "uid": uid, "name": "Botwinkowa", "main": main}
+        )
+        assert not (await client.receive_json())["success"], main
+    await client.send_json_auto_id(
+        {"type": "lunch_planner/meals/save", "entry_id": entry.entry_id, "category": "dish",
+         "uid": uid, "name": "Botwinkowa", "active": False}
+    )
+    messages = [await client.receive_json(), await client.receive_json()]
 
     await client.send_json_auto_id(
         {"type": "lunch_planner/meals/save", "entry_id": entry.entry_id, "category": "soup", "name": " "}

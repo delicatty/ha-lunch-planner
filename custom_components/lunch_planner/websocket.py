@@ -165,6 +165,7 @@ def ws_plan_skip(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         vol.Optional("ingredients", default=[]): [str],
         vol.Optional("season"): vol.Any(None, vol.ExactSequence([_MONTH, _MONTH])),
         vol.Optional("active", default=True): bool,
+        vol.Optional("main"): vol.Any(None, str),
     }
 )
 @callback
@@ -181,6 +182,7 @@ def ws_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
             msg.get("season"),
             msg["active"],
             uid=msg.get("uid"),
+            main=msg.get("main"),
         )
     except HomeAssistantError as err:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))

@@ -12,7 +12,9 @@ The meal database is split into five categories:
 * ``starch``   - the starchy side of a composed main course (e.g. potatoes),
 * ``salad``    - the salad / vegetable side of a composed main course.
 
-Every item has a name and a free-text description. Each description line
+Every item has a name and a free-text description. A complete main course
+may name its main ingredient (e.g. ``chicken``): main courses that share it
+are avoided on neighbouring days like the same item. Each description line
 (or comma-separated part of a line) is one thing to buy. A line such as
 ``season: 5-7`` (or ``sezon: 5-7``) limits the item to those months.
 Lines starting with ``#`` are comments.
@@ -55,6 +57,11 @@ _KIND_MAIN = "main"
 _PENALTY_ADJACENT = 100
 _PENALTY_SAME_WEEK = 10
 _PENALTY_NEAR_WEEK = 1
+# Two main courses with the same main ingredient (e.g. chicken wrap and
+# chicken breast): avoided on neighbouring days like the same item, a little
+# within the week.
+_PENALTY_SIMILAR_ADJACENT = 100
+_PENALTY_SIMILAR_SAME_WEEK = 5
 
 _SEASON_RE = re.compile(
     r"^\s*(?:season|sezon)\s*[:=]?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\s*$", re.IGNORECASE
@@ -69,6 +76,8 @@ class Item:
     name: str
     ingredients: tuple[str, ...] = ()
     season: tuple[int, int] | None = None
+    # Main ingredient of a complete main course, e.g. "chicken" or "pasta".
+    main: str | None = None
 
     def in_season(self, day: date) -> bool:
         """Return True when the item may be served on ``day``."""
@@ -190,6 +199,54 @@ def _part(category: str, item: Item) -> dict[str, Any]:
     }
 
 
+# A main ingredient is one word of at least this many letters: it is looked
+# for at the start of words, so a shorter one would match too much.
+MAIN_MIN_LENGTH = 3
+
+
+def valid_main(text: str | None) -> bool:
+    """Whether ``text`` is a usable main ingredient: one word, long enough."""
+    text = (text or "").strip()
+    return len(text) >= MAIN_MIN_LENGTH and not any(c.isspace() for c in text)
+
+
+def normalize_main(text: str | None) -> str | None:
+    """A main ingredient as compared: lower case, single spaces; None when empty."""
+    text = " ".join((text or "").split()).casefold()
+    return text or None
+
+
+@dataclass(frozen=True)
+class _MainCourse:
+    """What makes two main courses alike: the main ingredient, and the text
+    it is looked for in (name, main ingredient and things to buy)."""
+
+    main: str | None
+    text: str
+
+    @classmethod
+    def of(cls, name: str, ingredients: Iterable[str], main: str | None) -> _MainCourse:
+        main = normalize_main(main)
+        return cls(main, " | ".join([name, main or "", *ingredients]).casefold())
+
+    def alike(self, other: _MainCourse) -> bool:
+        """``chicken`` is alike ``Chicken breast`` and ``Wrap`` with ``chicken``.
+
+        The main ingredient must start a word, so word endings may differ
+        (``kurczak`` matches ``kurczaka``), but ``ser`` does not match
+        ``deser``.
+        """
+        return _starts_word(self.main, other.text) or _starts_word(other.main, self.text)
+
+
+def _starts_word(main: str | None, text: str) -> bool:
+    """Whether ``main`` is in ``text`` at the start of a word."""
+    return bool(main) and re.search(rf"(?<!\w){re.escape(main)}", text) is not None
+
+
+_MAIN_CATEGORIES = (DISH, PROTEIN)
+
+
 class _Picker:
     """Chooses items so that repeats are as rare and as far apart as possible."""
 
@@ -199,22 +256,42 @@ class _Picker:
         replanned: set[date],
         options: PlannerOptions,
         rng: random.Random,
+        catalog: Mapping[str, list[Item]] | None = None,
     ) -> None:
         self._options = options
         self._rng = rng
+        # The database by uid: a past lunch is compared as its meals are now.
+        self._items = {i.uid: i for items in (catalog or {}).values() for i in items}
         # (date, uid) of every meal part that stays in place
         self._used: list[tuple[date, str]] = []
+        # (date, main course) of every main course that stays in place
+        self._mains: list[tuple[date, _MainCourse]] = []
         for iso, meal in history.items():
             day = date.fromisoformat(iso)
             if day in replanned:
                 continue
             for part in meal.get("parts", []):
                 self._used.append((day, part["uid"]))
+                if part["category"] in _MAIN_CATEGORIES:
+                    item = self._items.get(part["uid"])
+                    if item is not None:
+                        self._mains.append((day, self._main_course(item)))
+                    else:
+                        self._mains.append(
+                            (day, _MainCourse.of(part["name"], part.get("ingredients") or [], None))
+                        )
 
-    def add(self, day: date, uid: str) -> None:
+    @staticmethod
+    def _main_course(item: Item) -> _MainCourse:
+        return _MainCourse.of(item.name, item.ingredients, item.main)
+
+    def add(self, day: date, uid: str, main: Item | None = None) -> None:
+        """Mark an item as used on ``day``; ``main`` when it is a main course."""
         self._used.append((day, uid))
+        if main is not None:
+            self._mains.append((day, self._main_course(main)))
 
-    def _score(self, uid: str, day: date) -> int:
+    def _score(self, uid: str, day: date, main: Item | None = None) -> int:
         score = 0
         for used_day, used_uid in self._used:
             if used_uid != uid:
@@ -226,13 +303,26 @@ class _Picker:
                 score += _PENALTY_SAME_WEEK
             elif distance <= 13 and self._options.avoid_previous_week:
                 score += _PENALTY_NEAR_WEEK
+        if main is not None:
+            course = self._main_course(main)
+            for used_day, used in self._mains:
+                distance = abs((used_day - day).days)
+                if distance > 6 or not course.alike(used):
+                    continue
+                score += _PENALTY_SIMILAR_ADJACENT if distance <= 1 else _PENALTY_SIMILAR_SAME_WEEK
         return score
 
-    def pick(self, candidates: list[Any], day: date, uid_of=lambda c: c.uid) -> Any | None:
-        """Random choice among the candidates with the lowest repeat score."""
+    def pick(
+        self, candidates: list[Any], day: date, uid_of=lambda c: c.uid, main_of=lambda c: None
+    ) -> Any | None:
+        """Random choice among the candidates with the lowest repeat score.
+
+        ``main_of`` gives a candidate's item when it is a main course, so
+        main courses alike are kept apart too.
+        """
         if not candidates:
             return None
-        scored = [(self._score(uid_of(c), day), c) for c in candidates]
+        scored = [(self._score(uid_of(c), day, main_of(c)), c) for c in candidates]
         best = min(score for score, _ in scored)
         return self._rng.choice([c for score, c in scored if score == best])
 
@@ -312,7 +402,7 @@ def plan_days(
     rng = rng or random.Random()
     history = history or {}
     days = sorted(set(days))
-    picker = _Picker(history, set(days), options, rng)
+    picker = _Picker(history, set(days), options, rng, catalog)
     kinds = _meal_kinds(days, history, options, rng)
     plan: dict[str, dict[str, Any]] = {}
 
@@ -348,8 +438,10 @@ def plan_days(
             pool = [(DISH, d) for d in dishes]
             if can_compose:
                 pool += [(PROTEIN, p) for p in proteins]
-            category, main = picker.pick(pool, day, uid_of=lambda c: c[1].uid)
-            picker.add(day, main.uid)
+            category, main = picker.pick(
+                pool, day, uid_of=lambda c: c[1].uid, main_of=lambda c: c[1]
+            )
+            picker.add(day, main.uid, main)
             parts.append(_part(category, main))
             if category == PROTEIN:
                 starch = picker.pick(starches, day)

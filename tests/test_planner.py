@@ -305,6 +305,83 @@ def test_redrawing_a_day_avoids_its_neighbours(catalog):
         assert not set(uids_by_day(redrawn)[middle.isoformat()]) & neighbours
 
 
+def _mains_catalog():
+    return {
+        planner.DISH: [
+            Item(uid="wrap", name="Chicken wrap", ingredients=("tortilla",), main="chicken"),
+            Item(uid="spaghetti", name="Spaghetti", ingredients=("spaghetti",), main=" Pasta "),
+            Item(uid="strawberries", name="Pasta with strawberries"),
+            Item(uid="stew", name="Chicken with vegetables"),
+        ],
+        planner.PROTEIN: [
+            Item(uid="breast", name="Breast", ingredients=("Chicken breast",)),
+            Item(uid="chop", name="Pork chop"),
+        ],
+        planner.STARCH: [item("fries")],
+    }
+
+
+def _monday(uid: str, category: str = planner.DISH) -> dict:
+    return {MONDAY.isoformat(): {"date": MONDAY.isoformat(), "parts": [
+        {"category": category, "uid": uid, "name": uid, "ingredients": []}
+    ]}}
+
+
+def _tuesday_mains(history: dict, catalog=None) -> set[str]:
+    options = PlannerOptions(meal_mode=planner.MODE_MAIN_ONLY)
+    tuesday = MONDAY + timedelta(days=1)
+    drawn = set()
+    for seed in range(60):
+        plan = planner.plan_days(
+            [tuesday], catalog or _mains_catalog(), options, history, random.Random(seed)
+        )
+        drawn.add(plan[tuesday.isoformat()]["parts"][0]["uid"])
+    return drawn
+
+
+def test_main_ingredient_keeps_alike_main_courses_apart():
+    # The wrap's "chicken" is in the other chicken dish's name and in the
+    # composed main's things to buy.
+    assert _tuesday_mains(_monday("wrap")) == {"spaghetti", "strawberries", "chop"}
+    # Case and spaces do not matter: "Pasta" is in "Pasta with strawberries".
+    assert _tuesday_mains(_monday("spaghetti")) == {"wrap", "stew", "breast", "chop"}
+    # From the other side too: a chicken breast keeps the wrap away.
+    assert "wrap" not in _tuesday_mains(_monday("breast", planner.PROTEIN))
+
+
+def test_main_courses_without_a_main_ingredient_are_not_compared():
+    catalog = _mains_catalog()
+    catalog[planner.DISH] = [Item(uid="stew", name="Chicken with vegetables"), item("rice")]
+    assert "stew" in _tuesday_mains(_monday("breast", planner.PROTEIN), catalog)
+
+
+def test_alike_main_course_when_there_is_nothing_else():
+    catalog = {planner.DISH: [
+        Item(uid="wrap", name="Chicken wrap", main="chicken"),
+        Item(uid="stew", name="Chicken with vegetables"),
+    ]}
+    assert _tuesday_mains(_monday("wrap"), catalog) == {"stew"}
+    assert planner.normalize_main("  Chicken   breast ") == "chicken breast"
+
+
+@pytest.mark.parametrize(
+    ("text", "valid"),
+    [("ser", True), (" ryż ", True), ("ry", False), ("", False), ("pierś z kurczaka", False)],
+)
+def test_valid_main(text, valid):
+    assert planner.valid_main(text) is valid
+
+
+def test_main_ingredient_starts_a_word():
+    course = planner._MainCourse.of
+    cheese = course("Pierogi", [], "ser")
+    assert cheese.alike(course("Naleśniki z serem", [], None))
+    assert cheese.alike(course("Placki", ["Ser żółty"], None))
+    assert not cheese.alike(course("Ciasto na deser", [], None))
+    assert course("Wrap", [], "kurczak").alike(course("Pierś z kurczaka", [], None))
+    assert planner.normalize_main(" ") is None
+
+
 def test_fallbacks_for_missing_categories():
     only_soup = {planner.SOUP: [item("a"), item("b")]}
     plan = planner.plan_days(WEEK, only_soup, PlannerOptions(meal_mode=planner.MODE_MAIN_ONLY), rng=random.Random(0))

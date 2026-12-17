@@ -70,6 +70,7 @@ _ADD_MEAL_SCHEMA = vol.Schema(
         vol.Optional("season_from"): _MONTH,
         vol.Optional("season_to"): _MONTH,
         vol.Optional("active", default=True): cv.boolean,
+        vol.Optional("main"): cv.string,
     }
 )
 _REMOVE_MEAL_SCHEMA = vol.Schema(
@@ -124,6 +125,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             (start, end) if start is not None else None,
             call.data["active"],
             uid=existing["uid"] if existing else None,
+            main=call.data.get("main", existing.get("main") if existing else None),
         )
 
     async def remove_meal(call: ServiceCall) -> None:

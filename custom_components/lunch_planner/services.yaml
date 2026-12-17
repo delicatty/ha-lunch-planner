@@ -46,6 +46,10 @@ add_meal:
       default: true
       selector:
         boolean:
+    main:
+      example: chicken
+      selector:
+        text:
 
 remove_meal:
   fields:

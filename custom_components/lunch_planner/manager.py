@@ -10,7 +10,7 @@ import uuid
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.start import async_at_started
@@ -66,7 +66,8 @@ def _weekday_numbers(names: list[str]) -> list[int]:
 
 
 def _clean_meal(meal: dict[str, Any]) -> dict[str, Any]:
-    """Normalise a meal: trimmed name, unique non-empty ingredients, valid season."""
+    """Normalise a meal: trimmed name, unique non-empty ingredients, valid
+    season, a main ingredient of one word (or none)."""
     name = str(meal.get("name", "")).strip()
     if not name:
         raise HomeAssistantError("A meal needs a name")
@@ -75,6 +76,13 @@ def _clean_meal(meal: dict[str, Any]) -> dict[str, Any]:
         item = str(raw).strip()
         if item and item.casefold() not in (i.casefold() for i in ingredients):
             ingredients.append(item)
+    main = str(meal.get("main") or "").strip() or None
+    if main is not None and not planner.valid_main(main):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="main_invalid",
+            translation_placeholders={"min": str(planner.MAIN_MIN_LENGTH)},
+        )
     season = meal.get("season")
     if season:
         start, end = (int(m) for m in season)
@@ -89,6 +97,7 @@ def _clean_meal(meal: dict[str, Any]) -> dict[str, Any]:
         "ingredients": ingredients,
         "season": season,
         "active": bool(meal.get("active", True)),
+        "main": main,
     }
 
 
@@ -337,11 +346,16 @@ class LunchPlanner:
         season: tuple[int, int] | list[int] | None,
         active: bool,
         uid: str | None = None,
+        main: str | None = None,
     ) -> str:
-        """Add a meal, or update the meal ``uid`` (moving it to ``category``)."""
+        """Add a meal, or update the meal ``uid`` (moving it to ``category``).
+
+        Only complete main courses (``dish``) keep a main ingredient.
+        """
         meal = _clean_meal(
             {"uid": uid or uuid.uuid4().hex, "name": name, "ingredients": ingredients,
-             "season": season, "active": active}
+             "season": season, "active": active,
+             "main": main if category == planner.DISH else None}
         )
         if uid is not None:
             old_category, old = self._find(uid)
@@ -373,6 +387,7 @@ class LunchPlanner:
                     name=m["name"],
                     ingredients=tuple(m["ingredients"]),
                     season=tuple(m["season"]) if m["season"] else None,
+                    main=m.get("main"),
                 )
                 for m in meals
                 if m["active"]

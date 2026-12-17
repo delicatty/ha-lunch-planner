@@ -44,6 +44,9 @@ const TEXT_KEYS = {
   name: "name",
   ingredients: "ingredients",
   ingredientsHelp: "ingredients_help",
+  main: "main",
+  mainHelp: "main_help",
+  mainInvalid: "main_invalid",
   season: "season",
   allYear: "all_year",
   months: "months",
@@ -61,6 +64,8 @@ const TABS = [
   ["database", "/meals"],
 ];
 const CATEGORIES = ["soup", "dish", "protein", "starch", "salad"];
+// A main ingredient is one word of at least this many letters (as planner.py checks).
+const MAIN_MIN_LENGTH = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const GROUPS = [
@@ -777,6 +782,7 @@ class LunchPlannerPanel extends HTMLElement {
               "div",
               { class: "name" },
               meal.name,
+              meal.main ? el("span", { class: "chip" }, meal.main) : null,
               season ? el("span", { class: "chip" }, season) : null,
               meal.active ? null : el("span", { class: "chip off" }, texts.notDrawn),
             ),
@@ -801,6 +807,7 @@ class LunchPlannerPanel extends HTMLElement {
       season: meal.season,
       active: meal.active,
     };
+    if (category === "dish") message.main = meal.main || null;
     if (meal.uid) message.uid = meal.uid;
     return this._hass.callWS(message);
   }
@@ -814,6 +821,28 @@ class LunchPlannerPanel extends HTMLElement {
     name.value = meal ? meal.name : "";
     const ingredients = el("textarea", { rows: 4 });
     ingredients.value = meal ? meal.ingredients.join("\n") : "";
+
+    // Complete main courses only: suggestions are the values already used,
+    // so "pasta" does not turn up next to "Pasta ".
+    let mainField = null;
+    const main = el("input", { type: "text", list: "lunch-planner-mains" });
+    main.value = (meal && meal.main) || "";
+    if (category === "dish") {
+      const collator = new Intl.Collator(this._hass.locale?.language || this._hass.language, { sensitivity: "base" });
+      const used = new Map();
+      for (const dish of (this._meals[entryId] || {}).dish || []) {
+        if (dish.main && !used.has(dish.main.toLocaleLowerCase())) used.set(dish.main.toLocaleLowerCase(), dish.main);
+      }
+      const options = [...used.values()].sort(collator.compare).map((value) => el("option", { value }));
+      mainField = el(
+        "label",
+        { class: "field" },
+        texts.main,
+        main,
+        el("datalist", { id: "lunch-planner-mains" }, options),
+        el("span", { class: "hint" }, texts.mainHelp),
+      );
+    }
 
     const monthSelect = (selected) =>
       el(
@@ -859,6 +888,12 @@ class LunchPlannerPanel extends HTMLElement {
         onsubmit: async (ev) => {
           ev.preventDefault();
           if (!name.value.trim()) return;
+          const mainValue = main.value.trim();
+          if (mainField && mainValue && (mainValue.length < MAIN_MIN_LENGTH || /\s/.test(mainValue))) {
+            error.textContent = texts.mainInvalid.replace("{min}", MAIN_MIN_LENGTH);
+            main.focus();
+            return;
+          }
           try {
             await this._save(entryId, category, {
               uid: meal ? meal.uid : undefined,
@@ -866,6 +901,7 @@ class LunchPlannerPanel extends HTMLElement {
               ingredients: ingredients.value.split("\n").map((s) => s.trim()).filter(Boolean),
               season: someMonths.checked ? [Number(from.value), Number(to.value)] : null,
               active: active.checked,
+              main: mainValue || null,
             });
             close();
           } catch (err) {
@@ -876,6 +912,7 @@ class LunchPlannerPanel extends HTMLElement {
       el("h2", { class: "dialog-title" }, `${meal ? texts.editTitle : texts.addTitle} · ${texts.categories[category]}`),
       el("label", { class: "field" }, texts.name, name),
       el("label", { class: "field" }, texts.ingredients, ingredients, el("span", { class: "hint" }, texts.ingredientsHelp)),
+      mainField,
       el(
         "div",
         { class: "field" },

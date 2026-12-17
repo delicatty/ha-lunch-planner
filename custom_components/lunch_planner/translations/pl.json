@@ -173,6 +173,9 @@
         "name": "Nazwa",
         "ingredients": "Co kupić",
         "ingredients_help": "Każda rzecz w osobnej linii. Puste: na listę zakupów trafia nazwa.",
+        "main": "Główny składnik",
+        "main_help": "Jedno słowo, np. „kurczak” albo „makaron”. Dania z tym samym głównym składnikiem, także te, które mają zaczynające się od niego słowo w nazwie albo w „Co kupić”, nie trafią na sąsiednie dni.",
+        "main_invalid": "Główny składnik to jedno słowo, co najmniej {min} litery.",
         "season": "Sezon",
         "all_year": "Cały rok",
         "months": "Tylko w wybranych miesiącach",
@@ -281,6 +284,10 @@
         "active": {
           "name": "Losuj",
           "description": "Wyłączone: pozycja zostaje w bazie, ale nie jest losowana."
+        },
+        "main": {
+          "name": "Główny składnik",
+          "description": "Tylko dla drugich dań; jedno słowo, co najmniej 3 litery, np. „kurczak” albo „makaron”: dania, które go mają, nie trafią na sąsiednie dni."
         }
       }
     },
@@ -339,6 +346,9 @@
     },
     "meal_not_found": {
       "message": "W tej kategorii nie ma pozycji {name}."
+    },
+    "main_invalid": {
+      "message": "Główny składnik to jedno słowo, co najmniej {min} litery."
     }
   }
 }

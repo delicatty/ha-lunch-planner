@@ -30,6 +30,15 @@ adding to a shopping list are done by automations; two ready
 - Each meal has a name, what to buy (with nothing listed, its name goes on the
   shopping list), an optional season (e.g. May–July) and an **Include in the draw** switch:
   switched off, it stays in the database but is not drawn.
+- A one-part main course can have a **main ingredient**: one word of at least
+  3 letters, e.g. "chicken" or "pasta" (the editor suggests the ones already
+  used). Main courses that share
+  it are not drawn on neighbouring days and only when needed in the same week.
+  It is also looked for, ignoring case, at the start of words in the names
+  and things to buy of the other main courses and main parts, so a chicken
+  wrap with "chicken" keeps away "Chicken breast" with sides and "Chicken with
+  vegetables" too. Word endings may differ: "kurczak" matches "kurczaka", but
+  "ser" does not match "deser".
 - A weekly draw plans the next week. Within a week nothing repeats as long as
   the database allows it, nothing repeats on two days in a row, and (optionally)
   last week's meals are avoided. Lunches already drawn for that week (e.g.
@@ -163,7 +172,8 @@ them by their unique IDs.
 
 - `lunch_planner.redraw` – draw again one `date`, or all upcoming lunches.
 - `lunch_planner.add_meal` – add a meal (`category`, `name`, `ingredients`,
-  `season_from`/`season_to`, `active`), or change the one with that name.
+  `season_from`/`season_to`, `active`, `main` for a one-part main course), or
+  change the one with that name.
 - `lunch_planner.remove_meal` – remove a meal by `category` and `name`.
 - `lunch_planner.skip_lunch` – skip the lunch on `date`;
   `lunch_planner.restore_lunch` puts it back.
@@ -231,6 +241,14 @@ i **surówki lub warzyw**.
   (pusta: na listę zakupów trafia nazwa), opcjonalny sezon (np. maj–lipiec)
   i przełącznik **Uwzględniaj w losowaniu**: wyłączona pozycja zostaje w bazie, ale nie
   jest losowana.
+- Drugie danie może mieć **główny składnik**: jedno słowo, co najmniej 3
+  litery, np. „kurczak” albo „makaron” (edytor podpowiada te już użyte). Dania o tym samym głównym składniku nie
+  trafiają na sąsiednie dni, a w jednym tygodniu tylko wtedy, gdy nie ma innego
+  wyboru. Składnik jest też szukany, bez względu na wielkość liter, na
+  początku słów w nazwach i listach „Co kupić” innych drugich dań i składników
+  głównych, więc wrap z „kurczakiem” nie stanie obok „Piersi z kurczaka”
+  z dodatkami ani obok „Kurczaka z warzywami”. Końcówka może się różnić:
+  „kurczak” pasuje do „kurczaka”, ale „ser” nie pasuje do „deser”.
 - Obiad to jedno danie (zupa albo drugie danie), dwa dania (zupa i drugie
   danie), tylko zupa albo tylko drugie danie.
 - Przy jednym daniu ustawiasz, ile obiadów w tygodniu to zupa (domyślnie 2),
