@@ -13,8 +13,8 @@ The meal database is split into five categories:
 * ``salad``    - the salad / vegetable side of a composed main course.
 
 Every item has a name and a free-text description. A complete main course
-may name its main ingredient (e.g. ``chicken``): main courses that share it
-are avoided on neighbouring days like the same item. Each description line
+or a main part may name its main ingredient (e.g. ``chicken``): main courses
+that share it are avoided on neighbouring days like the same item. Each description line
 (or comma-separated part of a line) is one thing to buy. A line such as
 ``season: 5-7`` (or ``sezon: 5-7``) limits the item to those months.
 Lines starting with ``#`` are comments.
@@ -76,7 +76,7 @@ class Item:
     name: str
     ingredients: tuple[str, ...] = ()
     season: tuple[int, int] | None = None
-    # Main ingredient of a complete main course, e.g. "chicken" or "pasta".
+    # Main ingredient of a main course or main part, e.g. "chicken" or "pasta".
     main: str | None = None
 
     def in_season(self, day: date) -> bool:
@@ -244,7 +244,8 @@ def _starts_word(main: str | None, text: str) -> bool:
     return bool(main) and re.search(rf"(?<!\w){re.escape(main)}", text) is not None
 
 
-_MAIN_CATEGORIES = (DISH, PROTEIN)
+# Categories that make a main course, and may have a main ingredient.
+MAIN_CATEGORIES = (DISH, PROTEIN)
 
 
 class _Picker:
@@ -272,7 +273,7 @@ class _Picker:
                 continue
             for part in meal.get("parts", []):
                 self._used.append((day, part["uid"]))
-                if part["category"] in _MAIN_CATEGORIES:
+                if part["category"] in MAIN_CATEGORIES:
                     item = self._items.get(part["uid"])
                     if item is not None:
                         self._mains.append((day, self._main_course(item)))

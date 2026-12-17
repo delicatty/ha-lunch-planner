@@ -136,7 +136,7 @@
       "options": {
         "soup": "Zupa",
         "dish": "Drugie danie (ustalony skład)",
-        "protein": "Składnik główny",
+        "protein": "Część główna",
         "starch": "Dodatek skrobiowy",
         "salad": "Surówka / warzywa"
       }
@@ -160,7 +160,7 @@
         "composed": "Części posiłku składanego",
         "category_soup": "Zupa",
         "category_dish": "Drugie danie",
-        "category_protein": "Składnik główny",
+        "category_protein": "Część główna",
         "category_starch": "Dodatek skrobiowy",
         "category_salad": "Surówka / warzywa",
         "add": "Dodaj",
@@ -174,7 +174,7 @@
         "ingredients": "Co kupić",
         "ingredients_help": "Każda rzecz w osobnej linii. Puste: na listę zakupów trafia nazwa.",
         "main": "Główny składnik",
-        "main_help": "Jedno słowo, np. „kurczak” albo „makaron”. Dania z tym samym głównym składnikiem, także te, które mają zaczynające się od niego słowo w nazwie albo w „Co kupić”, nie trafią na sąsiednie dni.",
+        "main_help": "Jedno słowo, np. „kurczak”, „łosoś” albo „makaron”. Dania z tym samym głównym składnikiem, także te, które mają zaczynające się od niego słowo w nazwie albo w „Co kupić”, nie trafią na sąsiednie dni.",
         "main_invalid": "Główny składnik to jedno słowo, co najmniej {min} litery.",
         "season": "Sezon",
         "all_year": "Cały rok",
@@ -287,7 +287,7 @@
         },
         "main": {
           "name": "Główny składnik",
-          "description": "Tylko dla drugich dań; jedno słowo, co najmniej 3 litery, np. „kurczak” albo „makaron”: dania, które go mają, nie trafią na sąsiednie dni."
+          "description": "Tylko dla drugich dań i części głównych; jedno słowo, co najmniej 3 litery, np. „kurczak” albo „łosoś”: dania, które go mają, nie trafią na sąsiednie dni."
         }
       }
     },

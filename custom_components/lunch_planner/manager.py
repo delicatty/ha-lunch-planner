@@ -350,12 +350,13 @@ class LunchPlanner:
     ) -> str:
         """Add a meal, or update the meal ``uid`` (moving it to ``category``).
 
-        Only complete main courses (``dish``) keep a main ingredient.
+        Only complete main courses (``dish``) and main parts (``protein``)
+        keep a main ingredient.
         """
         meal = _clean_meal(
             {"uid": uid or uuid.uuid4().hex, "name": name, "ingredients": ingredients,
              "season": season, "active": active,
-             "main": main if category == planner.DISH else None}
+             "main": main if category in planner.MAIN_CATEGORIES else None}
         )
         if uid is not None:
             old_category, old = self._find(uid)

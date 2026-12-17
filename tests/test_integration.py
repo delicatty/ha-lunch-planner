@@ -276,8 +276,11 @@ async def test_add_meal_with_a_main_ingredient(hass_pl: HomeAssistant) -> None:
     await add(category="dish", name="Wrap z kurczakiem", ingredients="tortilla")
     assert planner.find_by_name("dish", "Wrap z kurczakiem")["main"] == "kurczak"
     assert planner.catalog()["dish"][0].main == "kurczak"
-    await add(category="protein", name="Pierś z kurczaka", main="kurczak")
-    assert planner.find_by_name("protein", "Pierś z kurczaka")["main"] is None
+    # Main parts have one too; other categories don't.
+    await add(category="protein", name="Filet z łososia", main="łosoś")
+    assert planner.find_by_name("protein", "Filet z łososia")["main"] == "łosoś"
+    await add(category="starch", name="Frytki", main="ziemniaki")
+    assert planner.find_by_name("starch", "Frytki")["main"] is None
     with pytest.raises(ServiceValidationError) as err:
         await add(category="dish", name="Wrap z kurczakiem", main="pierś kurczaka")
     assert err.value.translation_key == "main_invalid"

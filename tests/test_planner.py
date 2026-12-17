@@ -379,6 +379,10 @@ def test_main_ingredient_starts_a_word():
     assert cheese.alike(course("Placki", ["Ser żółty"], None))
     assert not cheese.alike(course("Ciasto na deser", [], None))
     assert course("Wrap", [], "kurczak").alike(course("Pierś z kurczaka", [], None))
+    # A word that changes inside is only found as the same main ingredient.
+    salmon = course("Filet z łososia", [], "łosoś")
+    assert not salmon.alike(course("Makaron z łososiem", [], None))
+    assert salmon.alike(course("Makaron z łososiem", [], "łosoś"))
     assert planner.normalize_main(" ") is None
 
 

@@ -70,6 +70,8 @@ const TABS = [
   ["database", "/meals"],
 ];
 const CATEGORIES = ["soup", "dish", "protein", "starch", "salad"];
+// Categories with a main ingredient: complete main courses and main parts.
+const MAIN_CATEGORIES = ["dish", "protein"];
 // A main ingredient is one word of at least this many letters (as planner.py checks).
 const MAIN_MIN_LENGTH = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -815,7 +817,7 @@ class LunchPlannerPanel extends HTMLElement {
       season: meal.season,
       active: meal.active,
     };
-    if (category === "dish") message.main = meal.main || null;
+    if (MAIN_CATEGORIES.includes(category)) message.main = meal.main || null;
     if (meal.uid) message.uid = meal.uid;
     return this._hass.callWS(message);
   }
@@ -830,16 +832,16 @@ class LunchPlannerPanel extends HTMLElement {
     const ingredients = el("textarea", { rows: 4 });
     ingredients.value = meal ? meal.ingredients.join("\n") : "";
 
-    // Complete main courses only: suggestions are the values already used,
-    // so "pasta" does not turn up next to "Pasta ".
+    // Main courses and main parts only: suggestions are the values already
+    // used in both, so "pasta" does not turn up next to "Pasta ".
     let mainField = null;
     const main = el("input", { type: "text", list: "lunch-planner-mains" });
     main.value = (meal && meal.main) || "";
-    if (category === "dish") {
+    if (MAIN_CATEGORIES.includes(category)) {
       const collator = new Intl.Collator(this._hass.locale?.language || this._hass.language, { sensitivity: "base" });
       const used = new Map();
-      for (const dish of (this._meals[entryId] || {}).dish || []) {
-        if (dish.main && !used.has(dish.main.toLocaleLowerCase())) used.set(dish.main.toLocaleLowerCase(), dish.main);
+      for (const other of MAIN_CATEGORIES.flatMap((c) => (this._meals[entryId] || {})[c] || [])) {
+        if (other.main && !used.has(other.main.toLocaleLowerCase())) used.set(other.main.toLocaleLowerCase(), other.main);
       }
       const options = [...used.values()].sort(collator.compare).map((value) => el("option", { value }));
       mainField = el(
@@ -919,8 +921,8 @@ class LunchPlannerPanel extends HTMLElement {
       },
       el("h2", { class: "dialog-title" }, `${meal ? texts.editTitle : texts.addTitle} · ${texts.categories[category]}`),
       el("label", { class: "field" }, texts.name, name),
-      el("label", { class: "field" }, texts.ingredients, ingredients, el("span", { class: "hint" }, texts.ingredientsHelp)),
       mainField,
+      el("label", { class: "field" }, texts.ingredients, ingredients, el("span", { class: "hint" }, texts.ingredientsHelp)),
       el(
         "div",
         { class: "field" },

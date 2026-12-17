@@ -174,7 +174,7 @@
         "ingredients": "What to buy",
         "ingredients_help": "One thing per line. Empty: the name goes on the shopping list.",
         "main": "Main ingredient",
-        "main_help": "One word, e.g. “chicken” or “pasta”. Main courses with the same main ingredient, also ones that have a word starting with it in their name or in what to buy, are not drawn on neighbouring days.",
+        "main_help": "One word, e.g. “chicken”, “salmon” or “pasta”. Main courses with the same main ingredient, also ones that have a word starting with it in their name or in what to buy, are not drawn on neighbouring days.",
         "main_invalid": "The main ingredient must be one word of at least {min} letters.",
         "season": "Season",
         "all_year": "All year",
@@ -287,7 +287,7 @@
         },
         "main": {
           "name": "Main ingredient",
-          "description": "Complete main courses only; one word of at least 3 letters, e.g. “chicken” or “pasta”: main courses that share it are not drawn on neighbouring days."
+          "description": "Complete main courses and main parts only; one word of at least 3 letters, e.g. “chicken” or “salmon”: main courses that share it are not drawn on neighbouring days."
         }
       }
     },
